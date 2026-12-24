@@ -101,11 +101,18 @@ function drawPizza(list, white, label = "Ta pizza") {
 const head = (t, p = "") => `<div class="head"><div class="wrap"><h1>${t}</h1>${p && `<p>${p}</p>`}</div></div>`;
 const closed = () => (cat.open ? "" : `<p class="warn" style="margin-bottom:18px">Les commandes sont fermées pour le moment. Reviens plus tard !</p>`);
 
+// La pizza du menu qui a exactement la même recette (une dose de chaque), s'il y en a une.
+const recipe = (names) => [...new Set(names.map((x) => x.trim().toLowerCase().replace(/œ/g, "oe").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/s$/, "")).filter(Boolean))].sort().join("|");
+function twin() {
+  if (Object.values(custom).some((q) => q !== 1)) return;
+  const mine = recipe(["Sauce tomate", ...Object.keys(custom).map((id) => cat.ingredients.find((i) => i.id === id)?.name || "?")]);
+  return (cat.pizzas || []).find((p) => p.available && recipe(p.desc.split(",")) === mine);
+}
 function creer() {
   app.innerHTML = head("Crée ta pizza", "Choisis tes ingrédients, commande, et suis ta pizza en direct.") + `<div class="wrap" style="padding-top:18px">${closed()}</div><div class="wrap sec split make" style="padding-top:0"><div class="stack stick studio" id="draw"></div><div class="stack"><h2>Les ingrédients</h2><div class="stack" id="ings" style="gap:8px"></div>${isIOS && !standalone ? `<div class="card stack" style="margin-top:14px"><h2>Garde l’icône sur ton iPhone</h2><p>Tu seras prévenu quand ta pizza est prête.</p><div><button class="btn" data-install>Voir comment faire</button></div></div>` : standalone && canPush && !load("push-news") ? `<div class="card stack" style="margin-top:14px"><h2>Les nouvelles</h2><p>Reçois un message quand Raphaël fait des pizzas.</p><div><button class="btn" data-news>Activer</button></div></div>` : ""}</div></div>`;
   const paint = (fresh) => {
-    const n = Object.keys(custom).length;
-    $("#draw").innerHTML = `${drawCustom(fresh)}<div class="row between"><b>${n ? `${n} garniture${n > 1 ? "s" : ""}` : "Pâte et sauce tomate"}</b><div class="row"><button class="btn alt sm" id="reset" ${n ? "" : "disabled"}>Recommencer</button><button class="btn sm" id="addc">Ajouter au panier</button></div></div>`;
+    const n = Object.keys(custom).length, same = twin();
+    $("#draw").innerHTML = `${drawCustom(fresh)}<div class="row between"><b aria-live="polite">${same ? `C’est la ${esc(same.name)} !` : n ? `${n} garniture${n > 1 ? "s" : ""}` : "Pâte et sauce tomate"}</b><div class="row"><button class="btn alt sm" id="reset" ${n ? "" : "disabled"}>Recommencer</button><button class="btn sm" id="addc">Ajouter au panier</button></div></div>`;
     $("#ings").innerHTML = cat.ingredients.filter((i) => i.available).map((i) => { const q = custom[i.id] || 0; return `<div class="ing ${q ? "on" : ""}">${icon(i.name)}<b>${esc(i.name)}</b><div class="qty"><button data-q="${esc(i.id)}" data-d="-1" aria-label="Moins de ${esc(i.name)}" ${q ? "" : "disabled"}>−</button><output>${q}</output><button data-q="${esc(i.id)}" data-d="1" aria-label="Plus de ${esc(i.name)}" ${q > 2 ? "disabled" : ""}>+</button></div></div>`; }).join("");
   };
   for (const id in custom) if (!cat.ingredients.some((i) => i.id === id && i.available)) delete custom[id];
@@ -117,7 +124,7 @@ function creer() {
       if (q > 0) custom[id] = q; else delete custom[id];
       paint(d > 0 && id); $(`[data-q="${CSS.escape(id)}"][data-d="${d}"]`)?.focus({ preventScroll: true });
     } else if (b.id === "reset") { custom = {}; paint(); }
-    else if (b.id === "addc" && addToCart({ custom: { ...custom } })) { custom = {}; paint(); }
+    else if (b.id === "addc" && addToCart(twin() ? { pizza: twin().id, custom: {} } : { custom: { ...custom } })) { custom = {}; paint(); }
   };
 }
 function menu() {
