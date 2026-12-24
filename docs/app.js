@@ -112,7 +112,7 @@ function line(it) {
 function panier() {
   const lines = cart.map(line), bad = lines.some((l) => !l);
   app.innerHTML = head("Mon panier") + (cart.length ? `<form class="wrap sec split side"><div class="stack">${lines.map((l, i) => `<article class="card stack"><div class="row between" style="flex-wrap:nowrap;align-items:start"><div><h3>Pizza ${i + 1}</h3><p class="mute small">${l ? esc(l.ing) : "Un ingrédient n’est plus disponible. Retire-la pour commander."}</p></div><button type="button" class="icon" data-del="${i}" aria-label="Retirer la pizza ${i + 1}">×</button></div>${l ? `<label class="small">Un mot pour cette pizza ?<input data-note="${i}" maxlength="200" value="${esc(cart[i].note)}" placeholder="Pour Léa, bien cuite…"></label>` : ""}</article>`).join("")}<div><a class="btn alt" href="#/">Ajouter une autre pizza</a></div><label>Message pour le chef (facultatif)<textarea id="chef" maxlength="500" rows="2" placeholder="Couper en 8 parts…">${esc(chefNote)}</textarea></label></div>
-  <div class="card stack stick"><h2>Récapitulatif</h2><div><b id="oil">Huile piquante ?</b><div class="seg" style="margin-top:8px" role="group" aria-labelledby="oil"><button type="button" data-oil="1" aria-pressed="${hotOil}">Oui</button><button type="button" data-oil="0" aria-pressed="${!hotOil}">Non</button></div></div><p class="total"><b>${plural(cart.length)}</b></p>${closed()}<button class="btn full" ${bad || !cat.open ? "disabled" : ""}>Valider ma commande</button><p class="mute small">On ne te demande ni nom ni adresse. Tu reçois un numéro et un code.</p></div></form>`
+  <div class="card stack stick"><h2>Récapitulatif</h2><div><b id="oil">Huile piquante ?</b><div class="seg" style="margin-top:8px" role="group" aria-labelledby="oil"><button type="button" data-oil="1" aria-pressed="${hotOil}">Oui</button><button type="button" data-oil="0" aria-pressed="${!hotOil}">Non</button></div></div><p class="total"><b>${plural(cart.length)}</b></p>${closed()}<button class="btn full" ${bad || !cat.open ? "disabled" : ""}>Valider ma commande</button><p class="mute small">On ne te demande ni nom ni adresse. Tu reçois un numéro et tu suis ta pizza en direct.</p></div></form>`
     : `<div class="wrap empty"><h2>Ton panier est vide</h2><p>Crée ta pizza pour commencer.</p><a class="btn" href="#/">Créer ma pizza</a></div>`);
   app.oninput = (e) => { if (e.target.dataset.note) { cart[e.target.dataset.note].note = e.target.value; save("cart", cart); } if (e.target.id === "chef") chefNote = e.target.value; };
   app.onclick = (e) => {
@@ -136,23 +136,30 @@ function panier() {
 function remember(o) { mine = [{ id: o.id, number: o.number }, ...mine.filter((m) => m.id !== o.id)].slice(0, 10); save("mine", mine); }
 
 const LABEL = { recue: "Reçue", acceptee: "Acceptée", preparation: "En préparation", four: "Au four", prete: "Prête", terminee: "Récupérée", annulee: "Annulée" };
+const SAY = { recue: "Ta commande est bien arrivée.", acceptee: "C’est bon, on s’en occupe.", preparation: "On prépare ta pizza.", four: "Ta pizza cuit en ce moment.", prete: "Tu peux venir la chercher !", terminee: "Bon appétit !", annulee: "Cette commande a été annulée." };
+const FLOW = ["recue", "acceptee", "preparation", "four", "prete", "terminee"];
+const over = (o) => o.status === "terminee" || o.status === "annulee";
+function ticket(o) {
+  const at = FLOW.indexOf(o.status);
+  return `<article class="ticket ${o.status}"><p class="k">Commande</p><p class="big">${num(o.number)}</p>${at < 0 ? "" : `<div class="bar" aria-hidden="true">${FLOW.map((_, i) => `<i class="${i < at ? "done" : i === at ? "at" : ""}"></i>`).join("")}</div>`}<div role="status"><p class="now">${LABEL[o.status]}</p><p>${SAY[o.status]}</p></div>${at >= 0 && at < 4 && load("push-order") !== o.id ? `<button class="btn full" data-tell="${esc(o.id)}">Me prévenir à chaque étape</button>` : ""}<details><summary>${plural(o.items.length)}</summary>${orderItems(o)}</details></article>`;
+}
+// Une seule commande (#/suivi/id) ou toutes celles passées sur ce téléphone.
 function suivi(id) {
-  if (!id) {
-    app.innerHTML = head("Suivre ma commande") + `<div class="wrap sec split"><form class="card stack"><label>Numéro de commande<input name="number" inputmode="numeric" required placeholder="001" autocomplete="off"></label><label>Code à 4 chiffres<input name="code" inputmode="numeric" maxlength="4" required autocomplete="off"></label><button class="btn">Voir ma commande</button></form>${mine.length ? `<div class="stack"><h2>Mes commandes</h2>${mine.map((m) => `<a class="btn alt" href="#/suivi/${esc(m.id)}">Commande ${num(m.number)}</a>`).join("")}</div>` : ""}</div>`;
-    app.onsubmit = (e) => { e.preventDefault(); const f = new FormData(e.target); busy($("form .btn"), async () => { const { order } = await api("track", { number: f.get("number"), code: f.get("code") }); remember(order); location.hash = `#/suivi/${order.id}`; }); };
-    return;
-  }
-  app.innerHTML = head("Ma commande") + `<div class="wrap sec" id="track"><p>Chargement…</p></div>`;
-  let last = "";
+  const ids = id ? [id] : mine.map((m) => m.id);
+  app.innerHTML = head(id ? "Ma commande" : "Mes commandes") + `<div class="wrap sec stack" id="track"><p>${ids.length ? "Chargement…" : ""}</p></div>`;
+  const none = (t) => { $("#track").innerHTML = `<div class="empty"><p>${esc(t)}</p><a class="btn" href="#/">Créer ma pizza</a></div>`; };
+  if (!ids.length) return none("Tu n’as pas encore de commande.");
+  const got = {}; let last = "";
   const refresh = async () => {
-    try {
-      const { order: o } = await api("track", { id });
-      const box = $("#track"), key = o.status + load("push-order", ""); if (!box || key === last) return; last = key;
-      const flow = ["recue", "acceptee", "preparation", "four", "prete", "terminee"], at = flow.indexOf(o.status);
-      box.innerHTML = `<div class="split"><div class="stack"><div class="card codes"><div><span class="mute">Numéro</span><strong>${num(o.number)}</strong></div><div><span class="mute">Code</span><strong>${esc(o.code)}</strong></div></div>${o.status === "annulee" ? `<p class="warn">Cette commande a été annulée.</p>` : `<ol class="steps card">${flow.map((s, i) => `<li class="${i <= at ? "done" : ""} ${i === at ? "now" : ""}">${LABEL[s]}</li>`).join("")}</ol>`}${at >= 0 && at < 4 && load("push-order") !== o.id ? `<button class="btn" id="tell">Me prévenir à chaque étape</button>` : ""}<p class="mute small">Montre ton numéro et ton code pour récupérer ta commande.</p></div><div class="card stack"><h2>${plural(o.items.length)}</h2>${orderItems(o)}</div></div>`;
-    } catch (e) { if (!last && $("#track")) $("#track").innerHTML = `<div class="stack"><p>${esc(e.message)}</p><div><a class="btn" href="#/suivi">Chercher une commande</a></div></div>`; }
+    let err;
+    await Promise.all(ids.filter((i) => !got[i] || !over(got[i])).map(async (i) => { try { got[i] = (await api("track", { id: i })).order; } catch (e) { err = e; } }));
+    const box = $("#track"), list = ids.map((i) => got[i]).filter(Boolean); if (!box) return;
+    if (!list.length) { if (err) none(err.message); return; }
+    const key = JSON.stringify(list.map((o) => o.id + o.status)) + load("push-order", ""); if (key === last) return; last = key;
+    list.sort((a, b) => over(a) - over(b) || b.number - a.number);
+    box.innerHTML = `<div class="tickets">${list.map(ticket).join("")}</div>${id && mine.length > 1 ? `<div><a class="btn alt" href="#/suivi">Voir toutes mes commandes</a></div>` : ""}`;
   };
-  app.onclick = (e) => { const b = e.target.closest("#tell"); if (b) busy(b, async () => { if (await enablePush("order", { orderId: id })) refresh(); }); };
+  app.onclick = (e) => { const b = e.target.closest("[data-tell]"); if (b) busy(b, async () => { if (await enablePush("order", { orderId: b.dataset.tell })) refresh(); }); };
   leave = refresh; refresh(); every(10000, refresh);
 }
 const orderItems = (o) => `<ol class="items">${o.items.map((i) => `<li><b>${esc(i.ingredients.join(", "))}</b>${i.note ? `<div>→ ${esc(i.note)}</div>` : ""}</li>`).join("")}</ol>`;
@@ -180,7 +187,7 @@ function adminOrders(focus) {
   const paint = () => {
     const live = orders.filter((o) => NEXT[o.status]).reverse(), done = orders.filter((o) => !NEXT[o.status]), list = old ? done : live;
     const today = orders.filter((o) => o.status !== "annulee" && new Date(o.created_at).toDateString() === new Date().toDateString());
-    $("#pane").innerHTML = `${load("push-admin") ? "" : `<div class="warn row between"><span>Reçois une notification à chaque commande.</span><button class="btn sm" data-notif>Activer</button></div>`}<div class="row between"><p><b>Aujourd’hui :</b> ${today.length} commande${today.length > 1 ? "s" : ""}</p><button class="btn alt sm" data-old>${old ? `En cours (${live.length})` : `Terminées (${done.length})`}</button></div><div class="grid">${list.map((o) => `<article class="card stack order ${o.status}" id="o-${o.id}"><div class="row between"><h2>${num(o.number)}</h2><span class="tag ${o.status}">${LABEL[o.status]}</span></div><p class="mute small">${new Date(o.created_at).toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" })} · code ${esc(o.code)}</p>${orderItems(o)}${o.hot_oil ? "<p><b>Avec huile piquante</b></p>" : ""}${o.note ? `<p class="warn"><b>Message :</b> ${esc(o.note)}</p>` : ""}${NEXT[o.status] ? `<button class="btn" data-id="${o.id}" data-s="${NEXT[o.status][0]}">${NEXT[o.status][1]}</button><button class="btn alt sm" data-id="${o.id}" data-s="annulee">${o.status === "recue" ? "Refuser" : "Annuler"}</button>` : ""}</article>`).join("")}</div>${list.length ? "" : `<div class="empty"><h2>${old ? "Rien ici" : "Pas de commande en cours"}</h2><p>${old ? "" : "Les nouvelles commandes s’affichent ici toutes seules."}</p></div>`}`;
+    $("#pane").innerHTML = `${load("push-admin") ? "" : `<div class="warn row between"><span>Reçois une notification à chaque commande.</span><button class="btn sm" data-notif>Activer</button></div>`}<div class="row between"><p><b>Aujourd’hui :</b> ${today.length} commande${today.length > 1 ? "s" : ""}</p><button class="btn alt sm" data-old>${old ? `En cours (${live.length})` : `Terminées (${done.length})`}</button></div><div class="grid">${list.map((o) => `<article class="card stack order ${o.status}" id="o-${o.id}"><div class="row between"><h2>${num(o.number)}</h2><span class="tag ${o.status}">${LABEL[o.status]}</span></div><p class="mute small">${new Date(o.created_at).toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" })}</p>${orderItems(o)}${o.hot_oil ? "<p><b>Avec huile piquante</b></p>" : ""}${o.note ? `<p class="warn"><b>Message :</b> ${esc(o.note)}</p>` : ""}${NEXT[o.status] ? `<button class="btn" data-id="${o.id}" data-s="${NEXT[o.status][0]}">${NEXT[o.status][1]}</button><button class="btn alt sm" data-id="${o.id}" data-s="annulee">${o.status === "recue" ? "Refuser" : "Annuler"}</button>` : ""}</article>`).join("")}</div>${list.length ? "" : `<div class="empty"><h2>${old ? "Rien ici" : "Pas de commande en cours"}</h2><p>${old ? "" : "Les nouvelles commandes s’affichent ici toutes seules."}</p></div>`}`;
   };
   const refresh = async (force) => {
     try {
