@@ -1,2 +1,2 @@
-// Adresse du serveur (fonction "api" de Supabase), à remplir à la mise en ligne.
-window.PIZZA_API = location.hostname === "localhost" ? "/api" : "";
+// Adresse du serveur (fonction "api" de Supabase).
+window.PIZZA_API = location.hostname === "localhost" ? "/api" : "https://mcwyohzkquugjgryxywd.supabase.co/functions/v1/api";
