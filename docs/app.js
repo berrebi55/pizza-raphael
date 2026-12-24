@@ -216,13 +216,21 @@ const editing = () => draft && JSON.stringify(draft) !== JSON.stringify(cat);
 function adminMenu() {
   draft ||= structuredClone(cat);
   const paint = (open) => {
-    $("#pane").innerHTML = `${draft.ingredients.map((g, i) => `<details class="card" ${open === g.id ? "open" : ""}><summary><span>${esc(g.name)}${g.available ? "" : " (pas dispo)"}</span></summary><div class="stack"><label class="small">Nom<input data-i="${i}" data-p="name" value="${esc(g.name)}" maxlength="60"></label><div class="row between"><label class="check"><input type="checkbox" data-i="${i}" data-p="available" ${g.available ? "checked" : ""}>Disponible</label><button class="btn alt sm" data-rm="${i}">Supprimer</button></div></div></details>`).join("")}<button class="btn alt" data-new>Ajouter un ingrédient</button><button class="btn full" id="savec">Enregistrer</button>`;
+    $("#pane").innerHTML = `${draft.ingredients.map((g, i) => `<details class="card" ${open === g.id ? "open" : ""}><summary><span>${esc(g.name)}${g.available ? "" : " (pas dispo)"}</span><button class="btn alt sm" data-rm="${i}" aria-label="Supprimer ${esc(g.name)}">Supprimer</button></summary><div class="stack"><label class="small">Nom<input data-i="${i}" data-p="name" value="${esc(g.name)}" maxlength="60"></label><div class="row between"><label class="check"><input type="checkbox" data-i="${i}" data-p="available" ${g.available ? "checked" : ""}>Disponible</label></div></div></details>`).join("")}<button class="btn alt" data-new>Ajouter un ingrédient</button><button class="btn full" id="savec">Enregistrer</button>`;
   };
   paint();
   $("#pane").onchange = (e) => { const { i, p } = e.target.dataset; if (p) draft.ingredients[i][p] = p === "available" ? e.target.checked : e.target.value.trim(); };
   $("#pane").onclick = (e) => {
     const b = e.target.closest("button"); if (!b) return;
-    if (b.dataset.rm && confirm("Supprimer cet ingrédient ?")) { draft.ingredients.splice(b.dataset.rm, 1); paint(); }
+    if (b.dataset.rm) {
+      // Supprime tout de suite, sans toucher aux autres changements pas encore enregistrés.
+      const g = draft.ingredients[b.dataset.rm]; if (!confirm(`Supprimer « ${g.name} » ?`)) return;
+      busy(b, async () => {
+        const fresh = (await api("catalog")).catalog;
+        if (fresh.ingredients.some((x) => x.id === g.id)) setCatalog((await api("saveCatalog", { token, catalog: { ...fresh, ingredients: fresh.ingredients.filter((x) => x.id !== g.id) } })).catalog);
+        draft.ingredients = draft.ingredients.filter((x) => x.id !== g.id); toast("Ingrédient supprimé"); paint();
+      });
+    }
     if ("new" in b.dataset) { const id = `n${Date.now().toString(36)}`; draft.ingredients.push({ id, name: "Nouvel ingrédient", available: true }); paint(id); }
     if (b.id === "savec") busy(b, async () => { setCatalog((await api("saveCatalog", { token, catalog: draft })).catalog); draft = structuredClone(cat); toast("Enregistré"); paint(); });
   };
