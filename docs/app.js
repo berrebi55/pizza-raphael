@@ -80,7 +80,7 @@ const SHAPES = {
   autre: () => `<circle r="10" fill="#f0c56a" stroke="#c4923a" stroke-width="2"/>`,
 };
 // Trouve le dessin d'après le nom, même pour un ingrédient ajouté par Raphaël.
-const LOOKS = [[/bouzelouf|viande|b(œ|oe)uf|agneau|merguez|kebab|poulet|saucisse|chorizo/i, "viande"], [/jambon|dinde|bacon|lardon/i, "jambon"], [/huile/i, "huile"], [/mozza/i, "mozzarella"], [/ch[eè]vre/i, "chevre"], [/parmesan|emmental|gruy|cheddar|fromage/i, "parmesan"], [/gorgonzola|bleu|roquefort/i, "gorgonzola"], [/champi/i, "champignons"], [/olive/i, "olives"], [/poivron|piment/i, "poivrons"], [/l[eé]gume/i, "legumes"], [/roquette|salade|[eé]pinard/i, "roquette"], [/aubergine|courgette/i, "aubergine"], [/basilic|menthe/i, "basilic"], [/origan|herbe|thym/i, "origan"], [/œuf|oeuf/i, "oeuf"], [/saumon|truite/i, "saumon"], [/thon|anchois/i, "thon"], [/oignon/i, "oignons"], [/tomate/i, "tomate"]];
+const LOOKS = [[/bouzelouf|viande|b(œ|oe)uf|agneau|merguez|kebab|poulet|saucisse|chorizo/i, "viande"], [/jambon|dinde|bacon|lardon/i, "jambon"], [/huile/i, "huile"], [/mozza/i, "mozzarella"], [/ch[eè]vre/i, "chevre"], [/parmesan|emmental|gruy|cheddar|fromage/i, "parmesan"], [/gorgonzola|bleu|roquefort/i, "gorgonzola"], [/champi/i, "champignons"], [/olive/i, "olives"], [/poivron|piment/i, "poivrons"], [/l[eé]gume/i, "legumes"], [/roquette|salade|[eé]pinard/i, "roquette"], [/aubergine|courgette/i, "aubergine"], [/basilic|menthe/i, "basilic"], [/origan|herbe|thym/i, "origan"], [/œuf|oeuf/i, "oeuf"], [/saumon|truite/i, "saumon"], [/thon|anchois/i, "thon"], [/oignon|ogni?on/i, "oignons"], [/tomate/i, "tomate"]];
 const look = (name) => LOOKS.find(([r]) => r.test(name))?.[1] || "autre";
 const icon = (name) => `<svg class="ico" viewBox="-22 -22 44 44" aria-hidden="true"><circle r="22" fill="#cf4a2c"/>${SHAPES[look(name)]()}</svg>`;
 const drawMenu = (p) => drawPizza(p.desc.split(",").filter((x) => x.trim() && !/sauce/i.test(x)).map((x, i) => ({ look: look(x), q: 1, i })), !/tomate/i.test(p.desc), p.name);
@@ -102,7 +102,7 @@ const head = (t, p = "") => `<div class="head"><div class="wrap"><h1>${t}</h1>${
 const closed = () => (cat.open ? "" : `<p class="warn" style="margin-bottom:18px">Les commandes sont fermées pour le moment. Reviens plus tard !</p>`);
 
 // La pizza du menu qui a exactement la même recette (une dose de chaque), s'il y en a une.
-const recipe = (names) => [...new Set(names.map((x) => x.trim().toLowerCase().replace(/œ/g, "oe").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/s$/, "")).filter(Boolean))].sort().join("|");
+const recipe = (names) => [...new Set(names.map((x) => x.trim().toLowerCase().replace(/œ/g, "oe").replace(/ogni?on/, "oignon").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/s$/, "")).filter(Boolean))].sort().join("|");
 function twin() {
   if (Object.values(custom).some((q) => q !== 1)) return;
   const mine = recipe(["Sauce tomate", ...Object.keys(custom).map((id) => cat.ingredients.find((i) => i.id === id)?.name || "?")]);
@@ -227,9 +227,10 @@ const SOUNDS = {
 };
 const DEFAULTS = { tvNew: "livraison", tvReady: "livraison", admin: "livraison" };
 const soundOf = (k) => { const v = cat.sounds?.[k]; return SOUNDS[v] ? v : DEFAULTS[k]; };
-function play(name) {
+// "short" : une seule fois le carillon, pour les étapes.
+function play(name, short) {
   if (audio?.state !== "running") return;
-  for (const [f, start, len, type = "triangle"] of SOUNDS[name][1]) {
+  for (const [f, start, len, type = "triangle"] of short && name === "livraison" ? chime(0) : SOUNDS[name][1]) {
     const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + start + .02;
     o.type = type; o.frequency.value = f; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(type === "square" ? .15 : .35, t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + len);
     o.connect(g).connect(audio.destination); o.start(t); o.stop(t + len + .02);
@@ -247,8 +248,12 @@ function adminOrders(focus) {
   const refresh = async (force) => {
     try {
       orders = (await api("orders", { token })).orders;
-      if (known && orders.some((o) => !known.has(o.id))) { play(soundOf("admin")); toast("Nouvelle commande !"); }
-      known = new Set(orders.map((o) => o.id));
+      if (known) {
+        const isNew = orders.some((o) => !known.has(o.id)), moved = orders.find((o) => known.has(o.id) && known.get(o.id) !== o.status);
+        if (isNew) { play(soundOf("admin")); toast("Nouvelle commande !"); }
+        else if (moved) { play(soundOf("admin"), true); toast(`Commande ${num(moved.number)} : ${LABEL[moved.status]}`); }
+      }
+      known = new Map(orders.map((o) => [o.id, o.status]));
       const k = JSON.stringify(orders.map((o) => o.id + o.status)); if ($("#pane") && (force === true || k !== last)) {
         last = k;
         const target = focus && orders.find((o) => o.id === focus); // arrivée depuis une notification
@@ -306,19 +311,19 @@ const STEPS = [["Reçue", ["recue", "acceptee"]], ["En préparation", ["preparat
 function ecran() {
   if (!token) return askCode("Écran télé");
   app.innerHTML = `<div class="tvhead"><b>Pizza Raphaël</b><span id="clock"></span><button class="btn sm" id="sound" hidden>Activer le son</button><button class="btn alt sm" id="full">Plein écran</button></div><div class="tv">${STEPS.map(([t, st]) => `<section class="${st[0]}"><h2>${t}</h2><div class="cells"></div></section>`).join("")}</div><div class="pop" id="pop" role="status"></div>`;
-  const MAX = 12, seen = new Set(), here = new Set(); let first = true, turn = 0;
+  const MAX = 12, seen = new Set(), was = new Map(); let first = true, turn = 0;
   const cells = (box, list) => {
     box.dataset.n = list.length > 6 ? "l" : list.length > 3 ? "m" : "s";
     box.innerHTML = list.slice(0, MAX).map((o) => `<div class="cell ${o.status === "prete" && !first && !seen.has(o.id) ? "new" : ""}"><strong>${num(o.number)}</strong>${o.name ? `<span>${esc(o.name)}</span>` : ""}</div>`).join("") + (list.length > MAX ? `<p>+ ${list.length - MAX}</p>` : "");
   };
   let last = "";
   // Notifications sur la télé, l'une après l'autre, chacune avec son son.
-  const pops = []; let busyPop = false;
+  const POP = { recue: "Nouvelle commande", acceptee: "Commande acceptée", preparation: "En préparation", four: "Au four", prete: "La pizza arrive !" }, pops = []; let busyPop = false;
   const pop = () => {
     const box = $("#pop"); if (busyPop || !box || !pops.length) return; busyPop = true;
-    const [title, o, sound] = pops.shift();
-    box.innerHTML = `<img src="icons/icon-192.png" alt=""><div><p>${title}</p><strong>${num(o.number)}${o.name ? ` · ${esc(o.name)}` : ""}</strong></div>`;
-    box.className = `pop on ${sound}`; play(soundOf(sound));
+    const { o, sound, short } = pops.shift();
+    box.innerHTML = `<img src="icons/icon-192.png" alt=""><div><p>${POP[o.status]}</p><strong>${num(o.number)}${o.name ? ` · ${esc(o.name)}` : ""}</strong></div>`;
+    box.className = `pop on ${o.status}`; play(soundOf(sound), short);
     setTimeout(() => { box.classList.remove("on"); setTimeout(() => { busyPop = false; pop(); }, 500); }, 6000);
   };
   const refresh = async () => {
@@ -332,10 +337,14 @@ function ecran() {
       const ready = all.filter((o) => o.status === "prete");
       app.querySelectorAll(".cells").forEach((box, i) => cells(box, all.filter((o) => STEPS[i][1].includes(o.status))));
       if (!first) {
-        pops.push(...ready.filter((o) => !seen.has(o.id)).map((o) => ["La pizza arrive !", o, "tvReady"]), ...all.filter((o) => o.status === "recue" && !here.has(o.id)).map((o) => ["Nouvelle commande", o, "tvNew"]));
+        for (const o of all) {
+          const before = was.get(o.id); if (before === o.status || !POP[o.status]) continue;
+          for (let i = pops.length; i--;) if (pops[i].o.id === o.id) pops.splice(i, 1); // seule la dernière étape compte
+          pops[o.status === "prete" ? "unshift" : "push"]({ o, sound: o.status === "prete" ? "tvReady" : "tvNew", short: Boolean(before) && o.status !== "prete" });
+        }
         pop();
       }
-      ready.forEach((o) => seen.add(o.id)); all.forEach((o) => here.add(o.id)); first = false;
+      ready.forEach((o) => seen.add(o.id)); all.forEach((o) => was.set(o.id, o.status)); first = false;
     } catch { /* coupure : on garde l'affichage et on réessaie */ }
   };
   const awake = () => navigator.wakeLock?.request("screen").catch(() => {});
@@ -346,7 +355,7 @@ function adminSettings() {
   $("#pane").innerHTML = `<div class="card stack"><h2>Commandes ${cat.open ? "ouvertes" : "fermées"}</h2><p>${cat.open ? "Tout le monde peut commander." : "Personne ne peut commander pour le moment."}</p><div><button class="btn" id="toggle">${cat.open ? "Fermer les commandes" : "Ouvrir les commandes"}</button></div></div>
   <div class="card stack"><h2>Notifications sur ce téléphone</h2><p>${load("push-admin") ? "Activées : tu es prévenu à chaque commande." : "Pas encore activées."}</p><div><button class="btn" id="notif">${load("push-admin") ? "Réactiver" : "Activer"}</button></div></div>
   <div class="card stack"><h2>Écran télé</h2><p>Affiche les numéros en préparation et les pizzas qui arrivent. Sur la télé, ouvre ce lien et tape le code :</p><p style="overflow-wrap:anywhere"><b>${esc(location.host + location.pathname)}#/ecran</b></p><div><a class="btn" href="#/ecran">Ouvrir l’écran</a></div></div>
-  <div class="card stack"><h2>Les sons</h2>${[["tvNew", "Télé : nouvelle commande"], ["tvReady", "Télé : la pizza arrive"], ["admin", "Admin : nouvelle commande"]].map(([k, t]) => `<div class="son"><label>${t}<select data-son="${k}">${Object.entries(SOUNDS).map(([id, [n]]) => `<option value="${id}" ${id === soundOf(k) ? "selected" : ""}>${n}</option>`).join("")}</select></label><button class="btn alt sm" data-play="${k}" aria-label="Écouter : ${t}">Écouter</button></div>`).join("")}<p class="mute small">Le son de l’admin marche quand la page est ouverte. Téléphone verrouillé, c’est le son des notifications de l’iPhone.</p></div>
+  <div class="card stack"><h2>Les sons</h2>${[["tvNew", "Télé : commandes et étapes"], ["tvReady", "Télé : la pizza arrive"], ["admin", "Admin : commandes et étapes"]].map(([k, t]) => `<div class="son"><label>${t}<select data-son="${k}">${Object.entries(SOUNDS).map(([id, [n]]) => `<option value="${id}" ${id === soundOf(k) ? "selected" : ""}>${n}</option>`).join("")}</select></label><button class="btn alt sm" data-play="${k}" aria-label="Écouter : ${t}">Écouter</button></div>`).join("")}<p class="mute small">Le son de l’admin marche quand la page est ouverte. Téléphone verrouillé, c’est le son des notifications de l’iPhone.</p></div>
   <form class="card stack"><h2>Envoyer un message</h2><p>Il arrive en notification chez ceux qui ont dit oui.</p><label>Titre<input name="title" maxlength="60" required></label><label>Message<textarea name="body" maxlength="180" rows="3" required></textarea></label><div><button class="btn">Envoyer</button></div></form>
   <div><button class="btn alt" id="out">Se déconnecter</button></div>`;
   $("#pane").onclick = (e) => {
