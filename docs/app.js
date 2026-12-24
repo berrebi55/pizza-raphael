@@ -1,0 +1,273 @@
+const $ = (s, r = document) => r.querySelector(s);
+const app = $("#app"), dlg = $("#dlg");
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const num = (n) => String(n).padStart(3, "0");
+const plural = (n) => `${n} pizza${n > 1 ? "s" : ""}`;
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* stockage plein ou bloqué */ } };
+
+let cat = load("catalog", null), vapidKey = load("vapid", ""), cart = load("cart", []), mine = load("mine", []), token = load("token", "");
+let custom = {}, hotOil = false, chefNote = "", timer, leave;
+
+async function api(action, data = {}) {
+  if (!window.PIZZA_API) throw new Error("Les commandes ne sont pas encore ouvertes");
+  let r, j;
+  try {
+    r = await fetch(window.PIZZA_API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...data }) });
+    j = await r.json();
+  } catch { throw new Error("Pas de connexion. Réessaie."); }
+  if (!r.ok) {
+    if (r.status === 401 && data.token) { token = ""; save("token", ""); if (location.hash.startsWith("#/admin")) route(); }
+    throw Object.assign(new Error(j.error || "Petit problème. Réessaie."), { status: r.status });
+  }
+  return j;
+}
+function toast(t) { const e = $("#toast"); e.textContent = t; e.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove("on"), 3200); }
+// Bloque le bouton pendant l'action et affiche l'erreur s'il y en a une.
+async function busy(btn, fn) { if (btn) btn.disabled = true; try { return await fn(); } catch (e) { toast(e.message); } finally { if (btn) btn.disabled = false; } }
+function modal(html) { dlg.innerHTML = html; dlg.showModal(); }
+dlg.addEventListener("click", (e) => { if (e.target === dlg || e.target.closest("[data-close]")) dlg.close(); });
+function every(ms, fn) { clearInterval(timer); timer = setInterval(() => document.hidden || fn(), ms); }
+
+/* ---------- Notifications iPhone ---------- */
+const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const installHelp = () => modal(`<div class="stack"><h2>Mettre l’icône sur l’iPhone</h2><ol class="items"><li>Ouvre ce site dans <b>Safari</b>.</li><li>Touche <b>Partager</b> (le carré avec la flèche vers le haut).</li><li>Choisis <b>Sur l’écran d’accueil</b>, puis <b>Ajouter</b>.</li><li>Ouvre le site avec la nouvelle icône pizza et active les notifications.</li></ol><p class="mute small">Il faut iOS 16.4 ou plus récent pour les notifications.</p><button class="btn" data-close>J’ai compris</button></div>`);
+async function enablePush(kind, extra = {}) {
+  if (isIOS && !standalone) return installHelp();
+  if (!canPush) throw new Error("Ce téléphone n’accepte pas les notifications. Mets iOS à jour.");
+  if ((await Notification.requestPermission()) !== "granted") throw new Error("Notifications refusées. Autorise-les dans Réglages > Notifications.");
+  const reg = await navigator.serviceWorker.ready;
+  const raw = atob(vapidKey.replace(/-/g, "+").replace(/_/g, "/")), key = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+  let sub = await reg.pushManager.getSubscription();
+  const old = sub?.options?.applicationServerKey;
+  if (old && String(new Uint8Array(old)) !== String(key)) { await sub.unsubscribe(); sub = null; }
+  sub ||= await Promise.race([reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }), new Promise((_, no) => setTimeout(() => no(new Error("L’activation prend trop de temps. Réessaie.")), 20000))]);
+  await api("subscribe", { kind, sub: sub.toJSON(), ...extra });
+  save(`push-${kind}`, extra.orderId || true);
+  toast("Notifications activées");
+  return true;
+}
+async function disablePush(kind) {
+  const sub = canPush && (await (await navigator.serviceWorker.ready).pushManager.getSubscription());
+  if (sub) await api("unsubscribe", { kind, endpoint: sub.endpoint });
+  save(`push-${kind}`, false);
+}
+
+/* ---------- Dessin de la pizza ---------- */
+const SHAPES = {
+  mozzarella: () => `<path d="M-13-3C-12-12 2-13 9-8S15 8 5 11-14 7-13-3Z" fill="#fff6e3" stroke="#ecd9b4"/>`,
+  champignons: () => `<path d="M-11 0C-11-13 11-13 11 0L4 1 5 10H-5L-4 1Z" fill="#e9d8c0" stroke="#a88a68" stroke-width="1.5"/>`,
+  olives: () => `<circle r="6" fill="none" stroke="#2d2a33" stroke-width="5"/>`,
+  legumes: () => `<path d="M-13 5Q0-14 13 5" fill="none" stroke="#e8a013" stroke-width="5" stroke-linecap="round"/><path d="M-8 10Q0 0 8 10" fill="none" stroke="#3f9142" stroke-width="4" stroke-linecap="round"/>`,
+  roquette: () => `<path d="M0 15V-4M0 8-8 3M0 6 8 0M0-1-6-6M0-2 5-9M0-4V-14" stroke="#3d7d34" stroke-width="4" stroke-linecap="round" fill="none"/>`,
+  aubergine: () => `<ellipse rx="14" ry="11" fill="#e8d6a8" stroke="#4b2352" stroke-width="3.5"/><path d="M-5-2h2M3 2h2M0-4h1M-2 4h1" stroke="#a78d55" stroke-width="2"/>`,
+  basilic: () => `<path d="M0-15C13-8 11 9 0 15-11 9-13-8 0-15Z" fill="#2f8f3f"/><path d="M0-10V11" stroke="#1d6a2b" stroke-width="1.5"/>`,
+  origan: () => `<path d="M-8-3l3 2M2-8l3 1M6 4l-3 2M-4 7l2-3M-1 0l2 1" stroke="#50692c" stroke-width="3" stroke-linecap="round"/>`,
+};
+function drawPizza(sel) {
+  const tops = Object.entries(sel).map(([id, q]) => {
+    const i = cat.ingredients.findIndex((x) => x.id === id), shape = SHAPES[id] || (() => `<circle r="8" fill="hsl(${i * 67} 60% 50%)"/>`);
+    const n = q * 6;
+    return `<g class="pop">${Array.from({ length: n }, (_, k) => {
+      const r = 28 + 100 * Math.sqrt((k + .5) / n), a = k * 2.39996 + i * 1.7;
+      return `<g transform="translate(${(200 + r * Math.cos(a)).toFixed(1)} ${(200 + r * Math.sin(a)).toFixed(1)}) rotate(${(k * 77 + i * 31) % 360})">${shape()}</g>`;
+    }).join("")}</g>`;
+  }).join("");
+  return `<svg viewBox="0 0 400 400" role="img" aria-label="Ta pizza"><circle cx="200" cy="200" r="180" fill="#d99a52"/><circle cx="200" cy="200" r="172" fill="#ebb872"/><circle cx="200" cy="200" r="150" fill="#c23a22"/><circle cx="200" cy="200" r="138" fill="#cf4a2c"/>${tops}</svg>`;
+}
+
+/* ---------- Pages ---------- */
+const head = (t, p = "") => `<div class="head"><div class="wrap"><h1>${t}</h1>${p && `<p>${p}</p>`}</div></div>`;
+const closed = () => (cat.open ? "" : `<p class="warn" style="margin-bottom:18px">Les commandes sont fermées pour le moment. Reviens plus tard !</p>`);
+
+function creer() {
+  app.innerHTML = head("Crée ta pizza", "Choisis tes ingrédients, commande, et suis ta pizza en direct.") + `<div class="wrap" style="padding-top:18px">${closed()}</div><div class="wrap sec split make" style="padding-top:0"><div class="stack stick studio" id="draw"></div><div class="stack"><h2>Les ingrédients</h2><div class="stack" id="ings" style="gap:8px"></div></div></div>${isIOS && !standalone ? `<div class="wrap sec" style="padding-top:0"><div class="card stack"><h2>Garde l’icône sur ton iPhone</h2><p>Tu seras prévenu quand ta pizza est prête.</p><div><button class="btn" data-install>Voir comment faire</button></div></div></div>` : standalone && canPush && !load("push-news") ? `<div class="wrap sec" style="padding-top:0"><div class="card stack"><h2>Les nouvelles</h2><p>Reçois un message quand Raphaël fait des pizzas.</p><div><button class="btn" data-news>Activer</button></div></div></div>` : ""}`;
+  const paint = () => {
+    const n = Object.keys(custom).length;
+    $("#draw").innerHTML = `${drawPizza(custom)}<div class="row between"><b>${n ? `${n} garniture${n > 1 ? "s" : ""}` : "Pâte et sauce tomate"}</b><div class="row"><button class="btn alt sm" id="reset" ${n ? "" : "disabled"}>Recommencer</button><button class="btn sm" id="addc">Ajouter au panier</button></div></div>`;
+    $("#ings").innerHTML = cat.ingredients.filter((i) => i.available).map((i) => { const q = custom[i.id] || 0; return `<div class="ing ${q ? "on" : ""}"><b>${esc(i.name)}</b><div class="qty"><button data-q="${esc(i.id)}" data-d="-1" aria-label="Moins de ${esc(i.name)}" ${q ? "" : "disabled"}>−</button><output>${q}</output><button data-q="${esc(i.id)}" data-d="1" aria-label="Plus de ${esc(i.name)}" ${q > 2 ? "disabled" : ""}>+</button></div></div>`; }).join("");
+  };
+  for (const id in custom) if (!cat.ingredients.some((i) => i.id === id && i.available)) delete custom[id];
+  paint();
+  app.onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.q) {
+      const id = b.dataset.q, d = b.dataset.d, q = (custom[id] || 0) + Number(d);
+      if (q > 0) custom[id] = q; else delete custom[id];
+      paint(); $(`[data-q="${CSS.escape(id)}"][data-d="${d}"]`)?.focus({ preventScroll: true });
+    } else if (b.id === "reset") { custom = {}; paint(); }
+    else if (b.id === "addc" && addToCart({ custom: { ...custom } })) { custom = {}; paint(); }
+  };
+}
+function addToCart(it) {
+  if (cart.length >= 20) return toast("20 pizzas maximum par commande"), false;
+  cart.push({ note: "", ...it }); save("cart", cart); nav(); toast("Ajoutée au panier"); return true;
+}
+function line(it) {
+  const ing = Object.entries(it.custom).map(([id, q]) => { const g = cat.ingredients.find((x) => x.id === id && x.available); return g && (q > 1 ? `${g.name} ×${q}` : g.name); });
+  return ing.includes(undefined) ? null : { ing: ["Sauce tomate", ...ing].join(", ") };
+}
+function panier() {
+  const lines = cart.map(line), bad = lines.some((l) => !l);
+  app.innerHTML = head("Mon panier") + (cart.length ? `<form class="wrap sec split side"><div class="stack">${lines.map((l, i) => `<article class="card stack"><div class="row between" style="flex-wrap:nowrap;align-items:start"><div><h3>Pizza ${i + 1}</h3><p class="mute small">${l ? esc(l.ing) : "Un ingrédient n’est plus disponible. Retire-la pour commander."}</p></div><button type="button" class="icon" data-del="${i}" aria-label="Retirer la pizza ${i + 1}">×</button></div>${l ? `<label class="small">Un mot pour cette pizza ?<input data-note="${i}" maxlength="200" value="${esc(cart[i].note)}" placeholder="Pour Léa, bien cuite…"></label>` : ""}</article>`).join("")}<div><a class="btn alt" href="#/">Ajouter une autre pizza</a></div><label>Message pour le chef (facultatif)<textarea id="chef" maxlength="500" rows="2" placeholder="Couper en 8 parts…">${esc(chefNote)}</textarea></label></div>
+  <div class="card stack stick"><h2>Récapitulatif</h2><div><b id="oil">Huile piquante ?</b><div class="seg" style="margin-top:8px" role="group" aria-labelledby="oil"><button type="button" data-oil="1" aria-pressed="${hotOil}">Oui</button><button type="button" data-oil="0" aria-pressed="${!hotOil}">Non</button></div></div><p class="total"><b>${plural(cart.length)}</b></p>${closed()}<button class="btn full" ${bad || !cat.open ? "disabled" : ""}>Valider ma commande</button><p class="mute small">On ne te demande ni nom ni adresse. Tu reçois un numéro et un code.</p></div></form>`
+    : `<div class="wrap empty"><h2>Ton panier est vide</h2><p>Crée ta pizza pour commencer.</p><a class="btn" href="#/">Créer ma pizza</a></div>`);
+  app.oninput = (e) => { if (e.target.dataset.note) { cart[e.target.dataset.note].note = e.target.value; save("cart", cart); } if (e.target.id === "chef") chefNote = e.target.value; };
+  app.onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.del) { cart.splice(b.dataset.del, 1); save("cart", cart); nav(); panier(); }
+    if (b.dataset.oil) { hotOil = b.dataset.oil === "1"; app.querySelectorAll("[data-oil]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }
+  };
+  app.onsubmit = (e) => {
+    e.preventDefault();
+    busy($("form .btn"), async () => {
+      // Le même identifiant est réutilisé si l'envoi échoue : jamais deux commandes.
+      const body = JSON.stringify([cart, chefNote, hotOil]);
+      let p = load("pending", null);
+      if (p?.body !== body) { p = { body, id: crypto.randomUUID() }; save("pending", p); }
+      const { order } = await api("order", { id: p.id, items: cart, note: chefNote, hotOil });
+      remember(order); cart = []; chefNote = ""; hotOil = false; save("cart", cart); save("pending", null); nav();
+      location.hash = `#/suivi/${order.id}`;
+    }).then(() => { if ($("form .btn") && location.hash === "#/panier") refreshCatalog(); });
+  };
+}
+function remember(o) { mine = [{ id: o.id, number: o.number }, ...mine.filter((m) => m.id !== o.id)].slice(0, 10); save("mine", mine); }
+
+const LABEL = { recue: "Reçue", acceptee: "Acceptée", preparation: "En préparation", four: "Au four", prete: "Prête", terminee: "Récupérée", annulee: "Annulée" };
+function suivi(id) {
+  if (!id) {
+    app.innerHTML = head("Suivre ma commande") + `<div class="wrap sec split"><form class="card stack"><label>Numéro de commande<input name="number" inputmode="numeric" required placeholder="001" autocomplete="off"></label><label>Code à 4 chiffres<input name="code" inputmode="numeric" maxlength="4" required autocomplete="off"></label><button class="btn">Voir ma commande</button></form>${mine.length ? `<div class="stack"><h2>Mes commandes</h2>${mine.map((m) => `<a class="btn alt" href="#/suivi/${esc(m.id)}">Commande ${num(m.number)}</a>`).join("")}</div>` : ""}</div>`;
+    app.onsubmit = (e) => { e.preventDefault(); const f = new FormData(e.target); busy($("form .btn"), async () => { const { order } = await api("track", { number: f.get("number"), code: f.get("code") }); remember(order); location.hash = `#/suivi/${order.id}`; }); };
+    return;
+  }
+  app.innerHTML = head("Ma commande") + `<div class="wrap sec" id="track"><p>Chargement…</p></div>`;
+  let last = "";
+  const refresh = async () => {
+    try {
+      const { order: o } = await api("track", { id });
+      const box = $("#track"), key = o.status + load("push-order", ""); if (!box || key === last) return; last = key;
+      const flow = ["recue", "acceptee", "preparation", "four", "prete", "terminee"], at = flow.indexOf(o.status);
+      box.innerHTML = `<div class="split"><div class="stack"><div class="card codes"><div><span class="mute">Numéro</span><strong>${num(o.number)}</strong></div><div><span class="mute">Code</span><strong>${esc(o.code)}</strong></div></div>${o.status === "annulee" ? `<p class="warn">Cette commande a été annulée.</p>` : `<ol class="steps card">${flow.map((s, i) => `<li class="${i <= at ? "done" : ""} ${i === at ? "now" : ""}">${LABEL[s]}</li>`).join("")}</ol>`}${at >= 0 && at < 4 && load("push-order") !== o.id ? `<button class="btn" id="tell">Me prévenir à chaque étape</button>` : ""}<p class="mute small">Montre ton numéro et ton code pour récupérer ta commande.</p></div><div class="card stack"><h2>${plural(o.items.length)}</h2>${orderItems(o)}</div></div>`;
+    } catch (e) { if (!last && $("#track")) $("#track").innerHTML = `<div class="stack"><p>${esc(e.message)}</p><div><a class="btn" href="#/suivi">Chercher une commande</a></div></div>`; }
+  };
+  app.onclick = (e) => { const b = e.target.closest("#tell"); if (b) busy(b, async () => { if (await enablePush("order", { orderId: id })) refresh(); }); };
+  leave = refresh; refresh(); every(10000, refresh);
+}
+const orderItems = (o) => `<ol class="items">${o.items.map((i) => `<li><b>${esc(i.ingredients.join(", "))}</b>${i.note ? `<div>→ ${esc(i.note)}</div>` : ""}</li>`).join("")}</ol>`;
+
+/* ---------- Admin ---------- */
+function admin(tab = "commandes", id) {
+  if (!token) {
+    app.innerHTML = head("Espace admin") + `<div class="wrap sec"><form class="card stack" style="max-width:420px"><label>Code à 6 chiffres<input name="code" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="current-password" class="pin"></label><button class="btn">Entrer</button></form></div>`;
+    const pin = $(".pin"); pin.focus();
+    app.oninput = () => { if (/^\d{6}$/.test(pin.value) && !$("form .btn").disabled) $("form").requestSubmit(); };
+    app.onsubmit = (e) => { e.preventDefault(); busy($("form .btn"), async () => { try { token = (await api("login", { code: pin.value })).token; } catch (err) { pin.value = ""; pin.focus(); throw err; } save("token", token); route(); }); };
+    return;
+  }
+  const T = { commandes: "Commandes", ingredients: "Ingrédients", reglages: "Réglages" };
+  app.innerHTML = head("Admin") + `<div class="wrap sec stack" style="padding-top:18px"><div class="seg">${Object.entries(T).map(([k, v]) => `<button data-tab="${k}" aria-pressed="${k === tab}">${v}</button>`).join("")}</div><div id="pane" class="stack"><p>Chargement…</p></div></div>`;
+  $(".seg").onclick = (e) => { const t = e.target.dataset.tab; if (t && t !== tab && (tab !== "ingredients" || !editing() || confirm("Quitter sans enregistrer ?"))) { draft = null; location.hash = `#/admin/${t}`; } };
+  ({ commandes: adminOrders, ingredients: adminMenu, reglages: adminSettings }[tab] || adminOrders)(id);
+}
+let known = null, audio;
+document.addEventListener("pointerdown", () => { if (token) { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } });
+function ding() { if (audio?.state !== "running") return; [660, 880, 1100].forEach((f, i) => { const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * .18; o.frequency.value = f; g.gain.setValueAtTime(.25, t); g.gain.exponentialRampToValueAtTime(.001, t + .3); o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .3); }); }
+function adminOrders(focus) {
+  let orders = [], old = false, last = "";
+  const NEXT = { recue: ["acceptee", "Accepter"], acceptee: ["preparation", "Commencer la préparation"], preparation: ["four", "Mettre au four"], four: ["prete", "Elle est prête"], prete: ["terminee", "Récupérée"] };
+  const paint = () => {
+    const live = orders.filter((o) => NEXT[o.status]).reverse(), done = orders.filter((o) => !NEXT[o.status]), list = old ? done : live;
+    const today = orders.filter((o) => o.status !== "annulee" && new Date(o.created_at).toDateString() === new Date().toDateString());
+    $("#pane").innerHTML = `${load("push-admin") ? "" : `<div class="warn row between"><span>Reçois une notification à chaque commande.</span><button class="btn sm" data-notif>Activer</button></div>`}<div class="row between"><p><b>Aujourd’hui :</b> ${today.length} commande${today.length > 1 ? "s" : ""}</p><button class="btn alt sm" data-old>${old ? `En cours (${live.length})` : `Terminées (${done.length})`}</button></div><div class="grid">${list.map((o) => `<article class="card stack order ${o.status}" id="o-${o.id}"><div class="row between"><h2>${num(o.number)}</h2><span class="tag ${o.status}">${LABEL[o.status]}</span></div><p class="mute small">${new Date(o.created_at).toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" })} · code ${esc(o.code)}</p>${orderItems(o)}${o.hot_oil ? "<p><b>Avec huile piquante</b></p>" : ""}${o.note ? `<p class="warn"><b>Message :</b> ${esc(o.note)}</p>` : ""}${NEXT[o.status] ? `<button class="btn" data-id="${o.id}" data-s="${NEXT[o.status][0]}">${NEXT[o.status][1]}</button><button class="btn alt sm" data-id="${o.id}" data-s="annulee">${o.status === "recue" ? "Refuser" : "Annuler"}</button>` : ""}</article>`).join("")}</div>${list.length ? "" : `<div class="empty"><h2>${old ? "Rien ici" : "Pas de commande en cours"}</h2><p>${old ? "" : "Les nouvelles commandes s’affichent ici toutes seules."}</p></div>`}`;
+  };
+  const refresh = async (force) => {
+    try {
+      orders = (await api("orders", { token })).orders;
+      if (known && orders.some((o) => !known.has(o.id))) { ding(); toast("Nouvelle commande !"); }
+      known = new Set(orders.map((o) => o.id));
+      const k = JSON.stringify(orders.map((o) => o.id + o.status)); if ($("#pane") && (force === true || k !== last)) {
+        last = k;
+        const target = focus && orders.find((o) => o.id === focus); // arrivée depuis une notification
+        if (target) old = !NEXT[target.status];
+        paint();
+        if (target) { focus = null; const el = document.getElementById(`o-${target.id}`); el.classList.add("hit"); el.scrollIntoView({ block: "center" }); }
+      }
+    } catch (e) { if (e.status !== 401) toast(e.message); }
+  };
+  $("#pane").onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if ("old" in b.dataset) { old = !old; paint(); }
+    if ("notif" in b.dataset) busy(b, async () => { if (await enablePush("admin", { token })) paint(); });
+    if (b.dataset.id) { if (b.dataset.s === "annulee" && !confirm("Annuler cette commande ? La personne verra qu’elle est annulée.")) return; busy(b, async () => { await api("status", { token, id: b.dataset.id, status: b.dataset.s }); await refresh(true); }); }
+  };
+  leave = refresh; refresh(true); every(8000, refresh);
+}
+let draft = null;
+const editing = () => draft && JSON.stringify(draft) !== JSON.stringify(cat);
+function adminMenu() {
+  draft ||= structuredClone(cat);
+  const paint = (open) => {
+    $("#pane").innerHTML = `${draft.ingredients.map((g, i) => `<details class="card" ${open === g.id ? "open" : ""}><summary><span>${esc(g.name)}${g.available ? "" : " (pas dispo)"}</span></summary><div class="stack"><label class="small">Nom<input data-i="${i}" data-p="name" value="${esc(g.name)}" maxlength="60"></label><div class="row between"><label class="check"><input type="checkbox" data-i="${i}" data-p="available" ${g.available ? "checked" : ""}>Disponible</label><button class="btn alt sm" data-rm="${i}">Supprimer</button></div></div></details>`).join("")}<button class="btn alt" data-new>Ajouter un ingrédient</button><button class="btn full" id="savec">Enregistrer</button>`;
+  };
+  paint();
+  $("#pane").onchange = (e) => { const { i, p } = e.target.dataset; if (p) draft.ingredients[i][p] = p === "available" ? e.target.checked : e.target.value.trim(); };
+  $("#pane").onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.rm && confirm("Supprimer cet ingrédient ?")) { draft.ingredients.splice(b.dataset.rm, 1); paint(); }
+    if ("new" in b.dataset) { const id = `n${Date.now().toString(36)}`; draft.ingredients.push({ id, name: "Nouvel ingrédient", available: true }); paint(id); }
+    if (b.id === "savec") busy(b, async () => { setCatalog((await api("saveCatalog", { token, catalog: draft })).catalog); draft = structuredClone(cat); toast("Enregistré"); paint(); });
+  };
+}
+function adminSettings() {
+  $("#pane").innerHTML = `<div class="card stack"><h2>Commandes ${cat.open ? "ouvertes" : "fermées"}</h2><p>${cat.open ? "Tout le monde peut commander." : "Personne ne peut commander pour le moment."}</p><div><button class="btn" id="toggle">${cat.open ? "Fermer les commandes" : "Ouvrir les commandes"}</button></div></div>
+  <div class="card stack"><h2>Notifications sur ce téléphone</h2><p>${load("push-admin") ? "Activées : tu es prévenu à chaque commande." : "Pas encore activées."}</p><div><button class="btn" id="notif">${load("push-admin") ? "Réactiver" : "Activer"}</button></div></div>
+  <form class="card stack"><h2>Envoyer un message</h2><p>Il arrive en notification chez ceux qui ont dit oui.</p><label>Titre<input name="title" maxlength="60" required></label><label>Message<textarea name="body" maxlength="180" rows="3" required></textarea></label><div><button class="btn">Envoyer</button></div></form>
+  <div><button class="btn alt" id="out">Se déconnecter</button></div>`;
+  $("#pane").onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.id === "toggle") busy(b, async () => { const fresh = (await api("catalog")).catalog; setCatalog((await api("saveCatalog", { token, catalog: { ...fresh, open: !cat.open } })).catalog); adminSettings(); });
+    if (b.id === "notif") busy(b, async () => { if (await enablePush("admin", { token })) adminSettings(); });
+    if (b.id === "out") busy(b, async () => { if (load("push-admin")) await disablePush("admin"); token = ""; save("token", ""); known = null; location.hash = "#/"; });
+  };
+  $("#pane form").onsubmit = (e) => { e.preventDefault(); const f = e.target, d = Object.fromEntries(new FormData(f)); if (!confirm("Envoyer ce message à tous les abonnés ?")) return; busy($(".btn", f), async () => { const { sent } = await api("broadcast", { token, ...d }); toast(`Envoyé à ${sent} téléphone${sent > 1 ? "s" : ""}`); f.reset(); }); };
+}
+
+/* ---------- Navigation ---------- */
+const ICONS = { "": "M12 5v14M5 12h14", panier: "M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0", suivi: "M12 7v5l3 2M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18" };
+function nav() {
+  const cur = location.hash.split("/")[1] || "";
+  $("#nav").innerHTML = [["", "Créer"], ["panier", "Panier"], ["suivi", "Suivi"]].map(([k, v]) => `<a href="#/${k}" ${k === cur ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[k]}"/></svg>${v}${k === "panier" && cart.length ? `<b>${cart.length}</b>` : ""}</a>`).join("");
+}
+function route() {
+  $("#toast").classList.remove("on"); clearInterval(timer); leave = null; app.onclick = app.oninput = app.onsubmit = null; if (dlg.open) dlg.close();
+  const [, page = "", arg, id] = location.hash.split("/");
+  nav(); if (page !== "admin") { draft = null; known = null; }
+  if (!cat && page !== "admin") app.innerHTML = head("Pizza Raphaël") + `<div class="wrap empty"><p>${window.PIZZA_API ? "Chargement…" : "Le site ouvre bientôt."}</p></div>`;
+  else if (!cat) app.innerHTML = head("Admin") + `<div class="wrap empty"><p>Chargement…</p></div>`;
+  else ({ panier, suivi, admin }[page] || creer)(arg, id);
+  scrollTo(0, 0);
+}
+function setCatalog(c) { cat = c; save("catalog", c); }
+async function refreshCatalog() {
+  try {
+    const r = await api("catalog"), changed = JSON.stringify(r.catalog) !== JSON.stringify(cat);
+    vapidKey = r.vapidKey; save("vapid", vapidKey);
+    if (changed) { const first = !cat; setCatalog(r.catalog); if (first || !/^#\/(admin|suivi)/.test(location.hash)) route(); }
+  } catch (e) { if (!cat) app.innerHTML = head("Pizza Raphaël") + `<div class="wrap empty"><p>${esc(e.message)}</p><button class="btn" onclick="location.reload()">Réessayer</button></div>`; }
+}
+app.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if ("install" in b.dataset) installHelp();
+  if ("news" in b.dataset) busy(b, async () => { if (await enablePush("news")) route(); });
+});
+$("#foot").innerHTML = `<div class="wrap"><p>© ${new Date().getFullYear()} Pizza Raphaël</p><button id="code">Code</button></div>`;
+$("#code").onclick = () => { location.hash = "#/admin"; };
+addEventListener("hashchange", route);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { leave?.(); refreshCatalog(); } });
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js");
+  navigator.serviceWorker.addEventListener("message", (e) => { if (e.data?.go) location.hash = e.data.go; else leave?.(); });
+}
+route(); refreshCatalog();
