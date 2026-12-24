@@ -66,11 +66,12 @@ const SHAPES = {
   basilic: () => `<path d="M0-15C13-8 11 9 0 15-11 9-13-8 0-15Z" fill="#2f8f3f"/><path d="M0-10V11" stroke="#1d6a2b" stroke-width="1.5"/>`,
   origan: () => `<path d="M-8-3l3 2M2-8l3 1M6 4l-3 2M-4 7l2-3M-1 0l2 1" stroke="#50692c" stroke-width="3" stroke-linecap="round"/>`,
 };
-function drawPizza(sel) {
+// "fresh" : le seul ingrédient à animer, pour que le reste ne clignote pas.
+function drawPizza(sel, fresh) {
   const tops = Object.entries(sel).map(([id, q]) => {
     const i = cat.ingredients.findIndex((x) => x.id === id), shape = SHAPES[id] || (() => `<circle r="8" fill="hsl(${i * 67} 60% 50%)"/>`);
     const n = q * 6;
-    return `<g class="pop">${Array.from({ length: n }, (_, k) => {
+    return `<g ${id === fresh ? 'class="pop"' : ""}>${Array.from({ length: n }, (_, k) => {
       const r = 28 + 100 * Math.sqrt((k + .5) / n), a = k * 2.39996 + i * 1.7;
       return `<g transform="translate(${(200 + r * Math.cos(a)).toFixed(1)} ${(200 + r * Math.sin(a)).toFixed(1)}) rotate(${(k * 77 + i * 31) % 360})">${shape()}</g>`;
     }).join("")}</g>`;
@@ -83,10 +84,10 @@ const head = (t, p = "") => `<div class="head"><div class="wrap"><h1>${t}</h1>${
 const closed = () => (cat.open ? "" : `<p class="warn" style="margin-bottom:18px">Les commandes sont fermées pour le moment. Reviens plus tard !</p>`);
 
 function creer() {
-  app.innerHTML = head("Crée ta pizza", "Choisis tes ingrédients, commande, et suis ta pizza en direct.") + `<div class="wrap" style="padding-top:18px">${closed()}</div><div class="wrap sec split make" style="padding-top:0"><div class="stack stick studio" id="draw"></div><div class="stack"><h2>Les ingrédients</h2><div class="stack" id="ings" style="gap:8px"></div></div></div>${isIOS && !standalone ? `<div class="wrap sec" style="padding-top:0"><div class="card stack"><h2>Garde l’icône sur ton iPhone</h2><p>Tu seras prévenu quand ta pizza est prête.</p><div><button class="btn" data-install>Voir comment faire</button></div></div></div>` : standalone && canPush && !load("push-news") ? `<div class="wrap sec" style="padding-top:0"><div class="card stack"><h2>Les nouvelles</h2><p>Reçois un message quand Raphaël fait des pizzas.</p><div><button class="btn" data-news>Activer</button></div></div></div>` : ""}`;
-  const paint = () => {
+  app.innerHTML = head("Crée ta pizza", "Choisis tes ingrédients, commande, et suis ta pizza en direct.") + `<div class="wrap" style="padding-top:18px">${closed()}</div><div class="wrap sec split make" style="padding-top:0"><div class="stack stick studio" id="draw"></div><div class="stack"><h2>Les ingrédients</h2><div class="stack" id="ings" style="gap:8px"></div>${isIOS && !standalone ? `<div class="card stack" style="margin-top:14px"><h2>Garde l’icône sur ton iPhone</h2><p>Tu seras prévenu quand ta pizza est prête.</p><div><button class="btn" data-install>Voir comment faire</button></div></div>` : standalone && canPush && !load("push-news") ? `<div class="card stack" style="margin-top:14px"><h2>Les nouvelles</h2><p>Reçois un message quand Raphaël fait des pizzas.</p><div><button class="btn" data-news>Activer</button></div></div>` : ""}</div></div>`;
+  const paint = (fresh) => {
     const n = Object.keys(custom).length;
-    $("#draw").innerHTML = `${drawPizza(custom)}<div class="row between"><b>${n ? `${n} garniture${n > 1 ? "s" : ""}` : "Pâte et sauce tomate"}</b><div class="row"><button class="btn alt sm" id="reset" ${n ? "" : "disabled"}>Recommencer</button><button class="btn sm" id="addc">Ajouter au panier</button></div></div>`;
+    $("#draw").innerHTML = `${drawPizza(custom, fresh)}<div class="row between"><b>${n ? `${n} garniture${n > 1 ? "s" : ""}` : "Pâte et sauce tomate"}</b><div class="row"><button class="btn alt sm" id="reset" ${n ? "" : "disabled"}>Recommencer</button><button class="btn sm" id="addc">Ajouter au panier</button></div></div>`;
     $("#ings").innerHTML = cat.ingredients.filter((i) => i.available).map((i) => { const q = custom[i.id] || 0; return `<div class="ing ${q ? "on" : ""}"><b>${esc(i.name)}</b><div class="qty"><button data-q="${esc(i.id)}" data-d="-1" aria-label="Moins de ${esc(i.name)}" ${q ? "" : "disabled"}>−</button><output>${q}</output><button data-q="${esc(i.id)}" data-d="1" aria-label="Plus de ${esc(i.name)}" ${q > 2 ? "disabled" : ""}>+</button></div></div>`; }).join("");
   };
   for (const id in custom) if (!cat.ingredients.some((i) => i.id === id && i.available)) delete custom[id];
@@ -96,7 +97,7 @@ function creer() {
     if (b.dataset.q) {
       const id = b.dataset.q, d = b.dataset.d, q = (custom[id] || 0) + Number(d);
       if (q > 0) custom[id] = q; else delete custom[id];
-      paint(); $(`[data-q="${CSS.escape(id)}"][data-d="${d}"]`)?.focus({ preventScroll: true });
+      paint(d > 0 && id); $(`[data-q="${CSS.escape(id)}"][data-d="${d}"]`)?.focus({ preventScroll: true });
     } else if (b.id === "reset") { custom = {}; paint(); }
     else if (b.id === "addc" && addToCart({ custom: { ...custom } })) { custom = {}; paint(); }
   };
@@ -136,12 +137,12 @@ function panier() {
 function remember(o) { mine = [{ id: o.id, number: o.number }, ...mine.filter((m) => m.id !== o.id)].slice(0, 10); save("mine", mine); }
 
 const LABEL = { recue: "Reçue", acceptee: "Acceptée", preparation: "En préparation", four: "Au four", prete: "Prête", terminee: "Récupérée", annulee: "Annulée" };
-const SAY = { recue: "Ta commande est bien arrivée.", acceptee: "C’est bon, on s’en occupe.", preparation: "On prépare ta pizza.", four: "Ta pizza cuit en ce moment.", prete: "Tu peux venir la chercher !", terminee: "Bon appétit !", annulee: "Cette commande a été annulée." };
+const SAY = { recue: "Ta commande est bien arrivée.", acceptee: "C’est bon, on s’en occupe.", preparation: "On prépare ta pizza.", four: "Ta pizza cuit en ce moment.", prete: "Elle est prête.", terminee: "Bon appétit !", annulee: "Cette commande a été annulée." };
 const FLOW = ["recue", "acceptee", "preparation", "four", "prete", "terminee"];
 const over = (o) => o.status === "terminee" || o.status === "annulee";
 function ticket(o) {
   const at = FLOW.indexOf(o.status);
-  return `<article class="ticket ${o.status}"><p class="k">Commande</p><p class="big">${num(o.number)}</p>${at < 0 ? "" : `<div class="bar" aria-hidden="true">${FLOW.map((_, i) => `<i class="${i < at ? "done" : i === at ? "at" : ""}"></i>`).join("")}</div>`}<div role="status"><p class="now">${LABEL[o.status]}</p><p>${SAY[o.status]}</p></div>${at >= 0 && at < 4 && load("push-order") !== o.id ? `<button class="btn full" data-tell="${esc(o.id)}">Me prévenir à chaque étape</button>` : ""}<details><summary>${plural(o.items.length)}</summary>${orderItems(o)}</details></article>`;
+  return `<article class="ticket ${o.status}"><p class="k">Commande</p><p class="big">${num(o.number)}</p>${at < 0 ? "" : `<div class="bar" aria-hidden="true">${FLOW.map((_, i) => `<i class="${i < at ? "done" : i === at ? "at" : ""}"></i>`).join("")}</div>`}<div role="status"><p class="now">${o.status === "prete" ? "La pizza arrive !" : LABEL[o.status]}</p><p>${SAY[o.status]}</p></div>${at >= 0 && at < 4 && load("push-order") !== o.id ? `<button class="btn full" data-tell="${esc(o.id)}">Me prévenir à chaque étape</button>` : ""}<details data-o="${esc(o.id)}"><summary><span>${plural(o.items.length)}</span></summary>${orderItems(o)}</details></article>`;
 }
 // Une seule commande (#/suivi/id) ou toutes celles passées sur ce téléphone.
 function suivi(id) {
@@ -157,7 +158,9 @@ function suivi(id) {
     if (!list.length) { if (err) none(err.message); return; }
     const key = JSON.stringify(list.map((o) => o.id + o.status)) + load("push-order", ""); if (key === last) return; last = key;
     list.sort((a, b) => over(a) - over(b) || b.number - a.number);
+    const open = [...box.querySelectorAll("details[open]")].map((d) => d.dataset.o); // on garde dépliées les commandes ouvertes
     box.innerHTML = `<div class="tickets">${list.map(ticket).join("")}</div>${id && mine.length > 1 ? `<div><a class="btn alt" href="#/suivi">Voir toutes mes commandes</a></div>` : ""}`;
+    for (const d of box.querySelectorAll("details")) d.open = open.includes(d.dataset.o);
   };
   app.onclick = (e) => { const b = e.target.closest("[data-tell]"); if (b) busy(b, async () => { if (await enablePush("order", { orderId: b.dataset.tell })) refresh(); }); };
   leave = refresh; refresh(); every(10000, refresh);
