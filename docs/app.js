@@ -213,8 +213,29 @@ function admin(tab = "commandes", id) {
   ({ commandes: adminOrders, ingredients: adminMenu, reglages: adminSettings }[tab] || adminOrders)(id);
 }
 let known = null, audio;
-document.addEventListener("pointerdown", () => { if (token) { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } });
-function ding() { if (audio?.state !== "running") return; [660, 880, 1100].forEach((f, i) => { const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * .18; o.frequency.value = f; g.gain.setValueAtTime(.25, t); g.gain.exponentialRampToValueAtTime(.001, t + .3); o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .3); }); }
+// Le navigateur n'autorise le son qu'après un appui sur la page.
+for (const ev of ["pointerdown", "click", "keydown"]) document.addEventListener(ev, () => { if (token || /^#\/(admin|ecran)/.test(location.hash)) { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume().then(soundHint, () => {}); } });
+// Chaque note : [hauteur, départ, durée, timbre].
+const chime = (t) => [[784, t, .22], [1047, t + .13, .22], [1319, t + .26, .5]];
+const SOUNDS = {
+  livraison: ["Livraison", [...chime(0), ...chime(.9), ...chime(1.8)]],
+  cloche: ["Cloche", [[1175, 0, 1.6], [2350, 0, .8], [3290, 0, .4]]],
+  dingdong: ["Ding-dong", [[880, 0, .8], [659, .45, 1.2]]],
+  carillon: ["Carillon", [[1047, 0, .5], [1319, .16, .5], [1568, .32, .5], [2093, .48, 1]]],
+  alarme: ["Alarme", [0, .3, .6, .9].flatMap((t) => [[880, t, .13, "square"], [660, t + .15, .13, "square"]])],
+  aucun: ["Aucun son", []],
+};
+const DEFAULTS = { tvNew: "livraison", tvReady: "livraison", admin: "livraison" };
+const soundOf = (k) => { const v = cat.sounds?.[k]; return SOUNDS[v] ? v : DEFAULTS[k]; };
+function play(name) {
+  if (audio?.state !== "running") return;
+  for (const [f, start, len, type = "triangle"] of SOUNDS[name][1]) {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + start + .02;
+    o.type = type; o.frequency.value = f; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(type === "square" ? .15 : .35, t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + len);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + len + .02);
+  }
+}
+function soundHint() { const b = $("#sound"); if (b) b.hidden = audio?.state === "running" || (soundOf("tvNew") === "aucun" && soundOf("tvReady") === "aucun"); }
 function adminOrders(focus) {
   let orders = [], old = false, last = "";
   const NEXT = { recue: ["acceptee", "Accepter"], acceptee: ["preparation", "Commencer la préparation"], preparation: ["four", "Mettre au four"], four: ["prete", "Elle est prête"], prete: ["terminee", "Récupérée"] };
@@ -226,7 +247,7 @@ function adminOrders(focus) {
   const refresh = async (force) => {
     try {
       orders = (await api("orders", { token })).orders;
-      if (known && orders.some((o) => !known.has(o.id))) { ding(); toast("Nouvelle commande !"); }
+      if (known && orders.some((o) => !known.has(o.id))) { play(soundOf("admin")); toast("Nouvelle commande !"); }
       known = new Set(orders.map((o) => o.id));
       const k = JSON.stringify(orders.map((o) => o.id + o.status)); if ($("#pane") && (force === true || k !== last)) {
         last = k;
@@ -277,31 +298,44 @@ function adminMenu() {
       });
     }
     if (b.dataset.new) { const l = b.dataset.new, id = `n${Date.now().toString(36)}`; draft[l].push(l === "pizzas" ? { id, name: "Nouvelle pizza", desc: "Sauce tomate", available: true } : { id, name: "Nouvel ingrédient", available: true }); paint(id); $("details[open]").scrollIntoView({ block: "start" }); $("details[open] input").select(); }
-    if (b.id === "savec") busy(b, async () => { setCatalog((await api("saveCatalog", { token, catalog: draft })).catalog); draft = structuredClone(cat); toast("Enregistré"); paint(); });
+    if (b.id === "savec") busy(b, async () => { const fresh = (await api("catalog")).catalog; setCatalog((await api("saveCatalog", { token, catalog: { ...fresh, pizzas: draft.pizzas, ingredients: draft.ingredients } })).catalog); draft = structuredClone(cat); toast("Enregistré"); paint(); });
   };
 }
 /* ---------- Écran télé ---------- */
 const STEPS = [["Reçue", ["recue", "acceptee"]], ["En préparation", ["preparation"]], ["Au four", ["four"]], ["La pizza arrive !", ["prete"]]];
 function ecran() {
   if (!token) return askCode("Écran télé");
-  app.innerHTML = `<div class="tvhead"><b>Pizza Raphaël</b><span id="clock"></span><button class="btn alt sm" id="full">Plein écran</button></div><div class="tv">${STEPS.map(([t, st]) => `<section class="${st[0]}"><h2>${t}</h2><div class="cells"></div></section>`).join("")}</div>`;
-  const MAX = 12, seen = new Set(); let first = true;
+  app.innerHTML = `<div class="tvhead"><b>Pizza Raphaël</b><span id="clock"></span><button class="btn sm" id="sound" hidden>Activer le son</button><button class="btn alt sm" id="full">Plein écran</button></div><div class="tv">${STEPS.map(([t, st]) => `<section class="${st[0]}"><h2>${t}</h2><div class="cells"></div></section>`).join("")}</div><div class="pop" id="pop" role="status"></div>`;
+  const MAX = 12, seen = new Set(), here = new Set(); let first = true, turn = 0;
   const cells = (box, list) => {
     box.dataset.n = list.length > 6 ? "l" : list.length > 3 ? "m" : "s";
     box.innerHTML = list.slice(0, MAX).map((o) => `<div class="cell ${o.status === "prete" && !first && !seen.has(o.id) ? "new" : ""}"><strong>${num(o.number)}</strong>${o.name ? `<span>${esc(o.name)}</span>` : ""}</div>`).join("") + (list.length > MAX ? `<p>+ ${list.length - MAX}</p>` : "");
   };
   let last = "";
+  // Notifications sur la télé, l'une après l'autre, chacune avec son son.
+  const pops = []; let busyPop = false;
+  const pop = () => {
+    const box = $("#pop"); if (busyPop || !box || !pops.length) return; busyPop = true;
+    const [title, o, sound] = pops.shift();
+    box.innerHTML = `<img src="icons/icon-192.png" alt=""><div><p>${title}</p><strong>${num(o.number)}${o.name ? ` · ${esc(o.name)}` : ""}</strong></div>`;
+    box.className = `pop on ${sound}`; play(soundOf(sound));
+    setTimeout(() => { box.classList.remove("on"); setTimeout(() => { busyPop = false; pop(); }, 500); }, 6000);
+  };
   const refresh = async () => {
     if (!$("#clock")) return;
     $("#clock").textContent = new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    soundHint(); if (++turn % 6 === 0) refreshCatalog(); // un son changé dans l'admin arrive ici en 30 secondes
     try {
       // Les commandes oubliées de la veille ne restent pas à l'écran.
       const all = (await api("orders", { token })).orders.filter((o) => Date.now() - new Date(o.created_at) < 12 * 3600e3).reverse();
       const key = JSON.stringify(all.map((o) => [o.id, o.status])); if (key === last || !$(".tv")) return; last = key;
       const ready = all.filter((o) => o.status === "prete");
       app.querySelectorAll(".cells").forEach((box, i) => cells(box, all.filter((o) => STEPS[i][1].includes(o.status))));
-      if (!first && ready.some((o) => !seen.has(o.id))) ding();
-      ready.forEach((o) => seen.add(o.id)); first = false;
+      if (!first) {
+        pops.push(...ready.filter((o) => !seen.has(o.id)).map((o) => ["La pizza arrive !", o, "tvReady"]), ...all.filter((o) => o.status === "recue" && !here.has(o.id)).map((o) => ["Nouvelle commande", o, "tvNew"]));
+        pop();
+      }
+      ready.forEach((o) => seen.add(o.id)); all.forEach((o) => here.add(o.id)); first = false;
     } catch { /* coupure : on garde l'affichage et on réessaie */ }
   };
   const awake = () => navigator.wakeLock?.request("screen").catch(() => {});
@@ -312,13 +346,19 @@ function adminSettings() {
   $("#pane").innerHTML = `<div class="card stack"><h2>Commandes ${cat.open ? "ouvertes" : "fermées"}</h2><p>${cat.open ? "Tout le monde peut commander." : "Personne ne peut commander pour le moment."}</p><div><button class="btn" id="toggle">${cat.open ? "Fermer les commandes" : "Ouvrir les commandes"}</button></div></div>
   <div class="card stack"><h2>Notifications sur ce téléphone</h2><p>${load("push-admin") ? "Activées : tu es prévenu à chaque commande." : "Pas encore activées."}</p><div><button class="btn" id="notif">${load("push-admin") ? "Réactiver" : "Activer"}</button></div></div>
   <div class="card stack"><h2>Écran télé</h2><p>Affiche les numéros en préparation et les pizzas qui arrivent. Sur la télé, ouvre ce lien et tape le code :</p><p style="overflow-wrap:anywhere"><b>${esc(location.host + location.pathname)}#/ecran</b></p><div><a class="btn" href="#/ecran">Ouvrir l’écran</a></div></div>
+  <div class="card stack"><h2>Les sons</h2>${[["tvNew", "Télé : nouvelle commande"], ["tvReady", "Télé : la pizza arrive"], ["admin", "Admin : nouvelle commande"]].map(([k, t]) => `<div class="son"><label>${t}<select data-son="${k}">${Object.entries(SOUNDS).map(([id, [n]]) => `<option value="${id}" ${id === soundOf(k) ? "selected" : ""}>${n}</option>`).join("")}</select></label><button class="btn alt sm" data-play="${k}" aria-label="Écouter : ${t}">Écouter</button></div>`).join("")}<p class="mute small">Le son de l’admin marche quand la page est ouverte. Téléphone verrouillé, c’est le son des notifications de l’iPhone.</p></div>
   <form class="card stack"><h2>Envoyer un message</h2><p>Il arrive en notification chez ceux qui ont dit oui.</p><label>Titre<input name="title" maxlength="60" required></label><label>Message<textarea name="body" maxlength="180" rows="3" required></textarea></label><div><button class="btn">Envoyer</button></div></form>
   <div><button class="btn alt" id="out">Se déconnecter</button></div>`;
   $("#pane").onclick = (e) => {
     const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.play) play($(`[data-son="${b.dataset.play}"]`).value);
     if (b.id === "toggle") busy(b, async () => { const fresh = (await api("catalog")).catalog; setCatalog((await api("saveCatalog", { token, catalog: { ...fresh, open: !cat.open } })).catalog); adminSettings(); });
     if (b.id === "notif") busy(b, async () => { if (await enablePush("admin", { token })) adminSettings(); });
     if (b.id === "out") busy(b, async () => { if (load("push-admin")) await disablePush("admin"); token = ""; save("token", ""); known = null; location.hash = "#/"; });
+  };
+  $("#pane").onchange = (e) => {
+    const k = e.target.dataset.son; if (!k) return; const v = e.target.value; play(v);
+    busy(e.target, async () => { const fresh = (await api("catalog")).catalog; setCatalog((await api("saveCatalog", { token, catalog: { ...fresh, sounds: { ...DEFAULTS, ...fresh.sounds, [k]: v } } })).catalog); toast("Son enregistré"); });
   };
   $("#pane form").onsubmit = (e) => { e.preventDefault(); const f = e.target, d = Object.fromEntries(new FormData(f)); if (!confirm("Envoyer ce message à tous les abonnés ?")) return; busy($(".btn", f), async () => { const { sent } = await api("broadcast", { token, ...d }); toast(`Envoyé à ${sent} téléphone${sent > 1 ? "s" : ""}`); f.reset(); }); };
 }
