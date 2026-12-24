@@ -7,7 +7,7 @@ const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; 
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* stockage plein ou bloqué */ } };
 
 let cat = load("catalog", null), vapidKey = load("vapid", ""), cart = load("cart", []), mine = load("mine", []), token = load("token", "");
-let custom = {}, hotOil = false, chefNote = "", timer, leave;
+let custom = {}, hotOil = false, chefNote = "", who = load("who", ""), timer, leave;
 
 async function api(action, data = {}) {
   if (!window.PIZZA_API) throw new Error("Les commandes ne sont pas encore ouvertes");
@@ -17,7 +17,7 @@ async function api(action, data = {}) {
     j = await r.json();
   } catch { throw new Error("Pas de connexion. Réessaie."); }
   if (!r.ok) {
-    if (r.status === 401 && data.token) { token = ""; save("token", ""); if (location.hash.startsWith("#/admin")) route(); }
+    if (r.status === 401 && data.token) { token = ""; save("token", ""); if (/^#\/(admin|ecran)/.test(location.hash)) route(); }
     throw Object.assign(new Error(j.error || "Petit problème. Réessaie."), { status: r.status });
   }
   return j;
@@ -65,9 +65,16 @@ const SHAPES = {
   aubergine: () => `<ellipse rx="14" ry="11" fill="#e8d6a8" stroke="#4b2352" stroke-width="3.5"/><path d="M-5-2h2M3 2h2M0-4h1M-2 4h1" stroke="#a78d55" stroke-width="2"/>`,
   basilic: () => `<path d="M0-15C13-8 11 9 0 15-11 9-13-8 0-15Z" fill="#2f8f3f"/><path d="M0-10V11" stroke="#1d6a2b" stroke-width="1.5"/>`,
   origan: () => `<path d="M-8-3l3 2M2-8l3 1M6 4l-3 2M-4 7l2-3M-1 0l2 1" stroke="#50692c" stroke-width="3" stroke-linecap="round"/>`,
+  oeuf: () => `<ellipse rx="17" ry="14" fill="#fffdf6" stroke="#e8dcc4"/><circle r="7" fill="#f6a81c"/>`,
+  thon: () => `<path d="M-11 3C-9-8 7-9 11-2 9 8-6 10-11 3Z" fill="#d9a48c" stroke="#b97f67" stroke-width="1.5"/>`,
+  oignons: () => `<path d="M-12 6A12 12 0 0 1 12 6M-7 7A7 7 0 0 1 7 7" fill="none" stroke="#b0598f" stroke-width="3" stroke-linecap="round"/>`,
+  bleu: () => `<circle r="8" fill="#f3efdc" stroke="#d5cfae"/><path d="M-3-2l3 2M1 3l3-3" stroke="#6b8a9a" stroke-width="2.5" stroke-linecap="round"/>`,
 };
+// Devine quoi dessiner d'après la recette écrite par Raphaël.
+const LOOKS = [[/mozza|parmesan|ch[eè]vre/i, "mozzarella"], [/champi/i, "champignons"], [/olives/i, "olives"], [/poivron|l[eé]gume/i, "legumes"], [/roquette/i, "roquette"], [/aubergine/i, "aubergine"], [/basilic/i, "basilic"], [/origan/i, "origan"], [/œuf|oeuf/i, "oeuf"], [/thon/i, "thon"], [/oignon/i, "oignons"], [/gorgonzola|bleu|roquefort/i, "bleu"]];
+const drawMenu = (p) => drawPizza(Object.fromEntries(LOOKS.filter(([r]) => r.test(p.desc)).map(([, id]) => [id, id === "oeuf" ? .5 : 1])), "", !/tomate/i.test(p.desc), p.name);
 // "fresh" : le seul ingrédient à animer, pour que le reste ne clignote pas.
-function drawPizza(sel, fresh) {
+function drawPizza(sel, fresh, white, label = "Ta pizza") {
   const tops = Object.entries(sel).map(([id, q]) => {
     const i = cat.ingredients.findIndex((x) => x.id === id), shape = SHAPES[id] || (() => `<circle r="8" fill="hsl(${i * 67} 60% 50%)"/>`);
     const n = q * 6;
@@ -76,7 +83,7 @@ function drawPizza(sel, fresh) {
       return `<g transform="translate(${(200 + r * Math.cos(a)).toFixed(1)} ${(200 + r * Math.sin(a)).toFixed(1)}) rotate(${(k * 77 + i * 31) % 360})">${shape()}</g>`;
     }).join("")}</g>`;
   }).join("");
-  return `<svg viewBox="0 0 400 400" role="img" aria-label="Ta pizza"><circle cx="200" cy="200" r="180" fill="#d99a52"/><circle cx="200" cy="200" r="172" fill="#ebb872"/><circle cx="200" cy="200" r="150" fill="#c23a22"/><circle cx="200" cy="200" r="138" fill="#cf4a2c"/>${tops}</svg>`;
+  return `<svg viewBox="0 0 400 400" role="img" aria-label="${esc(label)}"><circle cx="200" cy="200" r="180" fill="#d99a52"/><circle cx="200" cy="200" r="172" fill="#ebb872"/><circle cx="200" cy="200" r="150" fill="${white ? "#f0dcae" : "#c23a22"}"/><circle cx="200" cy="200" r="138" fill="${white ? "#f8ebc8" : "#cf4a2c"}"/>${tops}</svg>`;
 }
 
 /* ---------- Pages ---------- */
@@ -102,20 +109,26 @@ function creer() {
     else if (b.id === "addc" && addToCart({ custom: { ...custom } })) { custom = {}; paint(); }
   };
 }
+function menu() {
+  const list = cat.pizzas || [];
+  app.innerHTML = head("Le menu", "Choisis une pizza, ou crée la tienne.") + `<div class="wrap sec stack">${closed()}${list.length ? `<div class="grid">${list.map((p) => `<article class="card dish ${p.available ? "" : "off"}">${drawMenu(p)}<div class="stack" style="gap:6px"><h3>${esc(p.name)}</h3>${p.desc ? `<p class="mute small">${esc(p.desc)}</p>` : ""}<div><button class="btn sm" data-pizza="${esc(p.id)}" aria-label="Ajouter ${esc(p.name)}" ${p.available ? "" : "disabled"}>${p.available ? "Ajouter" : "Pas dispo"}</button></div></div></article>`).join("")}</div>` : `<p>Pas encore de pizza au menu.</p>`}<div><a class="btn alt" href="#/">Créer ma pizza</a></div></div>`;
+  app.onclick = (e) => { const b = e.target.closest("[data-pizza]"); if (b) addToCart({ pizza: b.dataset.pizza, custom: {} }); };
+}
 function addToCart(it) {
   if (cart.length >= 20) return toast("20 pizzas maximum par commande"), false;
   cart.push({ note: "", ...it }); save("cart", cart); nav(); toast("Ajoutée au panier"); return true;
 }
 function line(it) {
+  if (it.pizza) { const p = (cat.pizzas || []).find((x) => x.id === it.pizza && x.available); return p ? { name: p.name, ing: p.desc } : null; }
   const ing = Object.entries(it.custom).map(([id, q]) => { const g = cat.ingredients.find((x) => x.id === id && x.available); return g && (q > 1 ? `${g.name} ×${q}` : g.name); });
   return ing.includes(undefined) ? null : { ing: ["Sauce tomate", ...ing].join(", ") };
 }
 function panier() {
   const lines = cart.map(line), bad = lines.some((l) => !l);
-  app.innerHTML = head("Mon panier") + (cart.length ? `<form class="wrap sec split side"><div class="stack">${lines.map((l, i) => `<article class="card stack"><div class="row between" style="flex-wrap:nowrap;align-items:start"><div><h3>Pizza ${i + 1}</h3><p class="mute small">${l ? esc(l.ing) : "Un ingrédient n’est plus disponible. Retire-la pour commander."}</p></div><button type="button" class="icon" data-del="${i}" aria-label="Retirer la pizza ${i + 1}">×</button></div>${l ? `<label class="small">Un mot pour cette pizza ?<input data-note="${i}" maxlength="200" value="${esc(cart[i].note)}" placeholder="Pour Léa, bien cuite…"></label>` : ""}</article>`).join("")}<div><a class="btn alt" href="#/">Ajouter une autre pizza</a></div><label>Message pour le chef (facultatif)<textarea id="chef" maxlength="500" rows="2" placeholder="Couper en 8 parts…">${esc(chefNote)}</textarea></label></div>
-  <div class="card stack stick"><h2>Récapitulatif</h2><div><b id="oil">Huile piquante ?</b><div class="seg" style="margin-top:8px" role="group" aria-labelledby="oil"><button type="button" data-oil="1" aria-pressed="${hotOil}">Oui</button><button type="button" data-oil="0" aria-pressed="${!hotOil}">Non</button></div></div><p class="total"><b>${plural(cart.length)}</b></p>${closed()}<button class="btn full" ${bad || !cat.open ? "disabled" : ""}>Valider ma commande</button><p class="mute small">On ne te demande ni nom ni adresse. Tu reçois un numéro et tu suis ta pizza en direct.</p></div></form>`
+  app.innerHTML = head("Mon panier") + (cart.length ? `<form class="wrap sec split side"><div class="stack">${lines.map((l, i) => `<article class="card stack"><div class="row between" style="flex-wrap:nowrap;align-items:start"><div><h3>${l?.name ? esc(l.name) : `Pizza ${i + 1}`}</h3><p class="mute small">${l ? esc(l.ing) : "Elle n’est plus disponible. Retire-la pour commander."}</p></div><button type="button" class="icon" data-del="${i}" aria-label="Retirer la pizza ${i + 1}">×</button></div>${l ? `<label class="small">Un mot pour cette pizza ?<input data-note="${i}" maxlength="200" value="${esc(cart[i].note)}" placeholder="Pour Léa, bien cuite…"></label>` : ""}</article>`).join("")}<div><a class="btn alt" href="#/">Ajouter une autre pizza</a></div><label>Message pour le chef (facultatif)<textarea id="chef" maxlength="500" rows="2" placeholder="Couper en 8 parts…">${esc(chefNote)}</textarea></label></div>
+  <div class="card stack stick"><h2>Récapitulatif</h2><label>Ton nom (facultatif)<input id="who" maxlength="40" autocomplete="given-name" value="${esc(who)}"></label><div><b id="oil">Huile piquante ?</b><div class="seg" style="margin-top:8px" role="group" aria-labelledby="oil"><button type="button" data-oil="1" aria-pressed="${hotOil}">Oui</button><button type="button" data-oil="0" aria-pressed="${!hotOil}">Non</button></div></div><p class="total"><b>${plural(cart.length)}</b></p>${closed()}<button class="btn full" ${bad || !cat.open ? "disabled" : ""}>Valider ma commande</button><p class="mute small">Tu reçois un numéro et tu suis ta pizza en direct. Ton nom s’affiche sur ta commande et sur l’écran chez Raphaël.</p></div></form>`
     : `<div class="wrap empty"><h2>Ton panier est vide</h2><p>Crée ta pizza pour commencer.</p><a class="btn" href="#/">Créer ma pizza</a></div>`);
-  app.oninput = (e) => { if (e.target.dataset.note) { cart[e.target.dataset.note].note = e.target.value; save("cart", cart); } if (e.target.id === "chef") chefNote = e.target.value; };
+  app.oninput = (e) => { if (e.target.dataset.note) { cart[e.target.dataset.note].note = e.target.value; save("cart", cart); } if (e.target.id === "chef") chefNote = e.target.value; if (e.target.id === "who") { who = e.target.value; save("who", who); } };
   app.onclick = (e) => {
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.del) { cart.splice(b.dataset.del, 1); save("cart", cart); nav(); panier(); }
@@ -125,10 +138,10 @@ function panier() {
     e.preventDefault();
     busy($("form .btn"), async () => {
       // Le même identifiant est réutilisé si l'envoi échoue : jamais deux commandes.
-      const body = JSON.stringify([cart, chefNote, hotOil]);
+      const body = JSON.stringify([cart, chefNote, hotOil, who]);
       let p = load("pending", null);
       if (p?.body !== body) { p = { body, id: crypto.randomUUID() }; save("pending", p); }
-      const { order } = await api("order", { id: p.id, items: cart, note: chefNote, hotOil });
+      const { order } = await api("order", { id: p.id, name: who, items: cart, note: chefNote, hotOil });
       remember(order); cart = []; chefNote = ""; hotOil = false; save("cart", cart); save("pending", null); nav();
       location.hash = `#/suivi/${order.id}`;
     }).then(() => { if ($("form .btn") && location.hash === "#/panier") refreshCatalog(); });
@@ -142,7 +155,7 @@ const FLOW = ["recue", "acceptee", "preparation", "four", "prete", "terminee"];
 const over = (o) => o.status === "terminee" || o.status === "annulee";
 function ticket(o) {
   const at = FLOW.indexOf(o.status);
-  return `<article class="ticket ${o.status}"><p class="k">Commande</p><p class="big">${num(o.number)}</p>${at < 0 ? "" : `<div class="bar" aria-hidden="true">${FLOW.map((_, i) => `<i class="${i < at ? "done" : i === at ? "at" : ""}"></i>`).join("")}</div>`}<div role="status"><p class="now">${o.status === "prete" ? "La pizza arrive !" : LABEL[o.status]}</p><p>${SAY[o.status]}</p></div>${at >= 0 && at < 4 && load("push-order") !== o.id ? `<button class="btn full" data-tell="${esc(o.id)}">Me prévenir à chaque étape</button>` : ""}<details data-o="${esc(o.id)}"><summary><span>${plural(o.items.length)}</span></summary>${orderItems(o)}</details></article>`;
+  return `<article class="ticket ${o.status}"><p class="k">Commande</p><p class="big">${num(o.number)}</p>${o.name ? `<p class="who">${esc(o.name)}</p>` : ""}${at < 0 ? "" : `<div class="bar" aria-hidden="true">${FLOW.map((_, i) => `<i class="${i < at ? "done" : i === at ? "at" : ""}"></i>`).join("")}</div>`}<div role="status"><p class="now">${o.status === "prete" ? "La pizza arrive !" : LABEL[o.status]}</p><p>${SAY[o.status]}</p></div>${at >= 0 && at < 4 && load("push-order") !== o.id ? `<button class="btn full" data-tell="${esc(o.id)}">Me prévenir à chaque étape</button>` : ""}<details data-o="${esc(o.id)}"><summary><span>${plural(o.items.length)}</span></summary>${orderItems(o)}</details></article>`;
 }
 // Une seule commande (#/suivi/id) ou toutes celles passées sur ce téléphone.
 function suivi(id) {
@@ -165,18 +178,18 @@ function suivi(id) {
   app.onclick = (e) => { const b = e.target.closest("[data-tell]"); if (b) busy(b, async () => { if (await enablePush("order", { orderId: b.dataset.tell })) refresh(); }); };
   leave = refresh; refresh(); every(10000, refresh);
 }
-const orderItems = (o) => `<ol class="items">${o.items.map((i) => `<li><b>${esc(i.ingredients.join(", "))}</b>${i.note ? `<div>→ ${esc(i.note)}</div>` : ""}</li>`).join("")}</ol>`;
+const orderItems = (o) => `<ol class="items">${o.items.map((i) => `<li><b>${esc(i.name || i.ingredients.join(", "))}</b>${i.name && i.ingredients.length ? `<div class="small">${esc(i.ingredients.join(", "))}</div>` : ""}${i.note ? `<div>→ ${esc(i.note)}</div>` : ""}</li>`).join("")}</ol>`;
 
 /* ---------- Admin ---------- */
-function admin(tab = "commandes", id) {
-  if (!token) {
-    app.innerHTML = head("Espace admin") + `<div class="wrap sec"><form class="card stack" style="max-width:420px"><label>Code à 6 chiffres<input name="code" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="current-password" class="pin"></label><button class="btn">Entrer</button></form></div>`;
+function askCode(title) {
+    app.innerHTML = head(title) + `<div class="wrap sec"><form class="card stack" style="max-width:420px"><label>Code à 6 chiffres<input name="code" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="current-password" class="pin"></label><button class="btn">Entrer</button></form></div>`;
     const pin = $(".pin"); pin.focus();
     app.oninput = () => { if (/^\d{6}$/.test(pin.value) && !$("form .btn").disabled) $("form").requestSubmit(); };
     app.onsubmit = (e) => { e.preventDefault(); busy($("form .btn"), async () => { try { token = (await api("login", { code: pin.value })).token; } catch (err) { pin.value = ""; pin.focus(); throw err; } save("token", token); route(); }); };
-    return;
-  }
-  const T = { commandes: "Commandes", ingredients: "Ingrédients", reglages: "Réglages" };
+}
+function admin(tab = "commandes", id) {
+  if (!token) return askCode("Espace admin");
+  const T = { commandes: "Commandes", ingredients: "Menu", reglages: "Réglages" };
   app.innerHTML = head("Admin") + `<div class="wrap sec stack" style="padding-top:18px"><div class="seg">${Object.entries(T).map(([k, v]) => `<button data-tab="${k}" aria-pressed="${k === tab}">${v}</button>`).join("")}</div><div id="pane" class="stack"><p>Chargement…</p></div></div>`;
   $(".seg").onclick = (e) => { const t = e.target.dataset.tab; if (t && t !== tab && (tab !== "ingredients" || !editing() || confirm("Quitter sans enregistrer ?"))) { draft = null; location.hash = `#/admin/${t}`; } };
   ({ commandes: adminOrders, ingredients: adminMenu, reglages: adminSettings }[tab] || adminOrders)(id);
@@ -190,7 +203,7 @@ function adminOrders(focus) {
   const paint = () => {
     const live = orders.filter((o) => NEXT[o.status]).reverse(), done = orders.filter((o) => !NEXT[o.status]), list = old ? done : live;
     const today = orders.filter((o) => o.status !== "annulee" && new Date(o.created_at).toDateString() === new Date().toDateString());
-    $("#pane").innerHTML = `${load("push-admin") ? "" : `<div class="warn row between"><span>Reçois une notification à chaque commande.</span><button class="btn sm" data-notif>Activer</button></div>`}<div class="row between"><p><b>Aujourd’hui :</b> ${today.length} commande${today.length > 1 ? "s" : ""}</p><button class="btn alt sm" data-old>${old ? `En cours (${live.length})` : `Terminées (${done.length})`}</button></div><div class="grid">${list.map((o) => `<article class="card stack order ${o.status}" id="o-${o.id}"><div class="row between"><h2>${num(o.number)}</h2><span class="tag ${o.status}">${LABEL[o.status]}</span></div><p class="mute small">${new Date(o.created_at).toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" })}</p>${orderItems(o)}${o.hot_oil ? "<p><b>Avec huile piquante</b></p>" : ""}${o.note ? `<p class="warn"><b>Message :</b> ${esc(o.note)}</p>` : ""}${NEXT[o.status] ? `<button class="btn" data-id="${o.id}" data-s="${NEXT[o.status][0]}">${NEXT[o.status][1]}</button><button class="btn alt sm" data-id="${o.id}" data-s="annulee">${o.status === "recue" ? "Refuser" : "Annuler"}</button>` : ""}</article>`).join("")}</div>${list.length ? "" : `<div class="empty"><h2>${old ? "Rien ici" : "Pas de commande en cours"}</h2><p>${old ? "" : "Les nouvelles commandes s’affichent ici toutes seules."}</p></div>`}`;
+    $("#pane").innerHTML = `${load("push-admin") ? "" : `<div class="warn row between"><span>Reçois une notification à chaque commande.</span><button class="btn sm" data-notif>Activer</button></div>`}<div class="row between"><p><b>Aujourd’hui :</b> ${today.length} commande${today.length > 1 ? "s" : ""}</p><button class="btn alt sm" data-old>${old ? `En cours (${live.length})` : `Terminées (${done.length})`}</button></div><div class="grid">${list.map((o) => `<article class="card stack order ${o.status}" id="o-${o.id}"><div class="row between"><h2>${num(o.number)}${o.name ? ` · ${esc(o.name)}` : ""}</h2><span class="tag ${o.status}">${LABEL[o.status]}</span></div><p class="mute small">${new Date(o.created_at).toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" })}</p>${orderItems(o)}${o.hot_oil ? "<p><b>Avec huile piquante</b></p>" : ""}${o.note ? `<p class="warn"><b>Message :</b> ${esc(o.note)}</p>` : ""}${NEXT[o.status] ? `<button class="btn" data-id="${o.id}" data-s="${NEXT[o.status][0]}">${NEXT[o.status][1]}</button><button class="btn alt sm" data-id="${o.id}" data-s="annulee">${o.status === "recue" ? "Refuser" : "Annuler"}</button>` : ""}</article>`).join("")}</div>${list.length ? "" : `<div class="empty"><h2>${old ? "Rien ici" : "Pas de commande en cours"}</h2><p>${old ? "" : "Les nouvelles commandes s’affichent ici toutes seules."}</p></div>`}`;
   };
   const refresh = async (force) => {
     try {
@@ -217,30 +230,59 @@ function adminOrders(focus) {
 let draft = null;
 const editing = () => draft && JSON.stringify(draft) !== JSON.stringify(cat);
 function adminMenu() {
-  draft ||= structuredClone(cat);
+  draft ||= structuredClone(cat); draft.pizzas ||= [];
+  const row = (l, g, i, open) => `<details class="card" ${open === g.id ? "open" : ""}><summary><span>${esc(g.name)}${g.available ? "" : " (pas dispo)"}</span><button class="btn alt sm" data-l="${l}" data-rm="${i}" aria-label="Supprimer ${esc(g.name)}">Supprimer</button></summary><div class="stack"><label class="small">Nom<input data-l="${l}" data-i="${i}" data-p="name" value="${esc(g.name)}" maxlength="60"></label>${l === "pizzas" ? `<label class="small">Ce qu’il y a dessus<textarea data-l="${l}" data-i="${i}" data-p="desc" maxlength="200" rows="2" placeholder="Sauce tomate, mozzarella…">${esc(g.desc)}</textarea></label>` : ""}<label class="check"><input type="checkbox" data-l="${l}" data-i="${i}" data-p="available" ${g.available ? "checked" : ""}>Disponible</label></div></details>`;
   const paint = (open) => {
-    $("#pane").innerHTML = `${draft.ingredients.map((g, i) => `<details class="card" ${open === g.id ? "open" : ""}><summary><span>${esc(g.name)}${g.available ? "" : " (pas dispo)"}</span><button class="btn alt sm" data-rm="${i}" aria-label="Supprimer ${esc(g.name)}">Supprimer</button></summary><div class="stack"><label class="small">Nom<input data-i="${i}" data-p="name" value="${esc(g.name)}" maxlength="60"></label><div class="row between"><label class="check"><input type="checkbox" data-i="${i}" data-p="available" ${g.available ? "checked" : ""}>Disponible</label></div></div></details>`).join("")}<button class="btn alt" data-new>Ajouter un ingrédient</button><button class="btn full" id="savec">Enregistrer</button>`;
+    $("#pane").innerHTML = `<h2>Les pizzas</h2>${draft.pizzas.map((g, i) => row("pizzas", g, i, open)).join("")}<button class="btn alt" data-new="pizzas">Ajouter une pizza</button><h2 style="margin-top:14px">Les ingrédients</h2>${draft.ingredients.map((g, i) => row("ingredients", g, i, open)).join("")}<button class="btn alt" data-new="ingredients">Ajouter un ingrédient</button><div class="savebar"><button class="btn full" id="savec">Enregistrer</button></div>`;
   };
   paint();
-  $("#pane").onchange = (e) => { const { i, p } = e.target.dataset; if (p) draft.ingredients[i][p] = p === "available" ? e.target.checked : e.target.value.trim(); };
+  $("#pane").onchange = (e) => { const { l, i, p } = e.target.dataset; if (p) draft[l][i][p] = p === "available" ? e.target.checked : e.target.value.trim(); };
   $("#pane").onclick = (e) => {
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.rm) {
       // Supprime tout de suite, sans toucher aux autres changements pas encore enregistrés.
-      const g = draft.ingredients[b.dataset.rm]; if (!confirm(`Supprimer « ${g.name} » ?`)) return;
+      const l = b.dataset.l, g = draft[l][b.dataset.rm]; if (!confirm(`Supprimer « ${g.name} » ?`)) return;
       busy(b, async () => {
-        const fresh = (await api("catalog")).catalog;
-        if (fresh.ingredients.some((x) => x.id === g.id)) setCatalog((await api("saveCatalog", { token, catalog: { ...fresh, ingredients: fresh.ingredients.filter((x) => x.id !== g.id) } })).catalog);
-        draft.ingredients = draft.ingredients.filter((x) => x.id !== g.id); toast("Ingrédient supprimé"); paint();
+        const fresh = (await api("catalog")).catalog, rest = (fresh[l] || []).filter((x) => x.id !== g.id);
+        if (rest.length !== (fresh[l] || []).length) setCatalog((await api("saveCatalog", { token, catalog: { ...fresh, [l]: rest } })).catalog);
+        draft[l] = draft[l].filter((x) => x.id !== g.id); toast(l === "pizzas" ? "Pizza supprimée" : "Ingrédient supprimé"); paint();
       });
     }
-    if ("new" in b.dataset) { const id = `n${Date.now().toString(36)}`; draft.ingredients.push({ id, name: "Nouvel ingrédient", available: true }); paint(id); }
+    if (b.dataset.new) { const l = b.dataset.new, id = `n${Date.now().toString(36)}`; draft[l].push(l === "pizzas" ? { id, name: "Nouvelle pizza", desc: "", available: true } : { id, name: "Nouvel ingrédient", available: true }); paint(id); $("details[open]").scrollIntoView({ block: "center" }); }
     if (b.id === "savec") busy(b, async () => { setCatalog((await api("saveCatalog", { token, catalog: draft })).catalog); draft = structuredClone(cat); toast("Enregistré"); paint(); });
   };
+}
+/* ---------- Écran télé ---------- */
+function ecran() {
+  if (!token) return askCode("Écran télé");
+  app.innerHTML = `<div class="tvhead"><b>Pizza Raphaël</b><span id="clock"></span><button class="btn alt sm" id="full">Plein écran</button></div><div class="tv"><section><h2>En préparation</h2><div class="cells" id="todo"></div></section><section class="go"><h2>La pizza arrive !</h2><div class="cells" id="ready"></div></section></div>`;
+  const MAX = 12, seen = new Set(); let first = true;
+  const cells = (box, list) => {
+    box.dataset.n = list.length > 6 ? "l" : list.length > 3 ? "m" : "s";
+    box.innerHTML = list.slice(0, MAX).map((o) => `<div class="cell ${o.status === "prete" && !first && !seen.has(o.id) ? "new" : ""}"><strong>${num(o.number)}</strong>${o.name ? `<span>${esc(o.name)}</span>` : ""}</div>`).join("") + (list.length > MAX ? `<p>+ ${list.length - MAX}</p>` : "");
+  };
+  let last = "";
+  const refresh = async () => {
+    if (!$("#clock")) return;
+    $("#clock").textContent = new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    try {
+      // Les commandes oubliées de la veille ne restent pas à l'écran.
+      const all = (await api("orders", { token })).orders.filter((o) => Date.now() - new Date(o.created_at) < 12 * 3600e3).reverse();
+      const key = JSON.stringify(all.map((o) => [o.id, o.status])); if (key === last || !$("#todo")) return; last = key;
+      const ready = all.filter((o) => o.status === "prete");
+      cells($("#todo"), all.filter((o) => ["recue", "acceptee", "preparation", "four"].includes(o.status))); cells($("#ready"), ready);
+      if (!first && ready.some((o) => !seen.has(o.id))) ding();
+      ready.forEach((o) => seen.add(o.id)); first = false;
+    } catch { /* coupure : on garde l'affichage et on réessaie */ }
+  };
+  const awake = () => navigator.wakeLock?.request("screen").catch(() => {});
+  $("#full").onclick = () => { document.documentElement.requestFullscreen?.().catch(() => {}); awake(); };
+  awake(); leave = () => { awake(); refresh(); }; refresh(); every(5000, refresh);
 }
 function adminSettings() {
   $("#pane").innerHTML = `<div class="card stack"><h2>Commandes ${cat.open ? "ouvertes" : "fermées"}</h2><p>${cat.open ? "Tout le monde peut commander." : "Personne ne peut commander pour le moment."}</p><div><button class="btn" id="toggle">${cat.open ? "Fermer les commandes" : "Ouvrir les commandes"}</button></div></div>
   <div class="card stack"><h2>Notifications sur ce téléphone</h2><p>${load("push-admin") ? "Activées : tu es prévenu à chaque commande." : "Pas encore activées."}</p><div><button class="btn" id="notif">${load("push-admin") ? "Réactiver" : "Activer"}</button></div></div>
+  <div class="card stack"><h2>Écran télé</h2><p>Affiche les numéros en préparation et les pizzas qui arrivent. Sur la télé, ouvre ce lien et tape le code :</p><p style="overflow-wrap:anywhere"><b>${esc(location.host + location.pathname)}#/ecran</b></p><div><a class="btn" href="#/ecran">Ouvrir l’écran</a></div></div>
   <form class="card stack"><h2>Envoyer un message</h2><p>Il arrive en notification chez ceux qui ont dit oui.</p><label>Titre<input name="title" maxlength="60" required></label><label>Message<textarea name="body" maxlength="180" rows="3" required></textarea></label><div><button class="btn">Envoyer</button></div></form>
   <div><button class="btn alt" id="out">Se déconnecter</button></div>`;
   $("#pane").onclick = (e) => {
@@ -253,18 +295,19 @@ function adminSettings() {
 }
 
 /* ---------- Navigation ---------- */
-const ICONS = { "": "M12 5v14M5 12h14", panier: "M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0", suivi: "M12 7v5l3 2M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18" };
+const ICONS = { "": "M12 5v14M5 12h14", menu: "M5 4h14v16H5zM9 9h6M9 13h6", panier: "M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0", suivi: "M12 7v5l3 2M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18" };
 function nav() {
   const cur = location.hash.split("/")[1] || "";
-  $("#nav").innerHTML = [["", "Créer"], ["panier", "Panier"], ["suivi", "Suivi"]].map(([k, v]) => `<a href="#/${k}" ${k === cur ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[k]}"/></svg>${v}${k === "panier" && cart.length ? `<b>${cart.length}</b>` : ""}</a>`).join("");
+  $("#nav").innerHTML = [["menu", "Menu"], ["", "Créer"], ["panier", "Panier"], ["suivi", "Suivi"]].map(([k, v]) => `<a href="#/${k}" ${k === cur ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[k]}"/></svg>${v}${k === "panier" && cart.length ? `<b>${cart.length}</b>` : ""}</a>`).join("");
 }
 function route() {
   $("#toast").classList.remove("on"); clearInterval(timer); leave = null; app.onclick = app.oninput = app.onsubmit = null; if (dlg.open) dlg.close();
   const [, page = "", arg, id] = location.hash.split("/");
+  document.body.classList.toggle("tvmode", page === "ecran" && Boolean(token));
   nav(); if (page !== "admin") { draft = null; known = null; }
   if (!cat && page !== "admin") app.innerHTML = head("Pizza Raphaël") + `<div class="wrap empty"><p>${window.PIZZA_API ? "Chargement…" : "Le site ouvre bientôt."}</p></div>`;
   else if (!cat) app.innerHTML = head("Admin") + `<div class="wrap empty"><p>Chargement…</p></div>`;
-  else ({ panier, suivi, admin }[page] || creer)(arg, id);
+  else ({ menu, panier, suivi, admin, ecran }[page] || creer)(arg, id);
   scrollTo(0, 0);
 }
 function setCatalog(c) { cat = c; save("catalog", c); }
@@ -272,7 +315,7 @@ async function refreshCatalog() {
   try {
     const r = await api("catalog"), changed = JSON.stringify(r.catalog) !== JSON.stringify(cat);
     vapidKey = r.vapidKey; save("vapid", vapidKey);
-    if (changed) { const first = !cat; setCatalog(r.catalog); if (first || !/^#\/(admin|suivi)/.test(location.hash)) route(); }
+    if (changed) { const first = !cat; setCatalog(r.catalog); if (first || !/^#\/(admin|suivi|ecran)/.test(location.hash)) route(); }
   } catch (e) { if (!cat) app.innerHTML = head("Pizza Raphaël") + `<div class="wrap empty"><p>${esc(e.message)}</p><button class="btn" onclick="location.reload()">Réessayer</button></div>`; }
 }
 app.addEventListener("click", (e) => {
