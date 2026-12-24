@@ -66,21 +66,32 @@ const SHAPES = {
   basilic: () => `<path d="M0-15C13-8 11 9 0 15-11 9-13-8 0-15Z" fill="#2f8f3f"/><path d="M0-10V11" stroke="#1d6a2b" stroke-width="1.5"/>`,
   origan: () => `<path d="M-8-3l3 2M2-8l3 1M6 4l-3 2M-4 7l2-3M-1 0l2 1" stroke="#50692c" stroke-width="3" stroke-linecap="round"/>`,
   oeuf: () => `<ellipse rx="17" ry="14" fill="#fffdf6" stroke="#e8dcc4"/><circle r="7" fill="#f6a81c"/>`,
-  thon: () => `<path d="M-11 3C-9-8 7-9 11-2 9 8-6 10-11 3Z" fill="#d9a48c" stroke="#b97f67" stroke-width="1.5"/>`,
-  oignons: () => `<path d="M-12 6A12 12 0 0 1 12 6M-7 7A7 7 0 0 1 7 7" fill="none" stroke="#b0598f" stroke-width="3" stroke-linecap="round"/>`,
-  bleu: () => `<circle r="8" fill="#f3efdc" stroke="#d5cfae"/><path d="M-3-2l3 2M1 3l3-3" stroke="#6b8a9a" stroke-width="2.5" stroke-linecap="round"/>`,
+  thon: () => `<path d="M-11 3C-9-8 7-9 11-2 9 8-6 10-11 3Z" fill="#efc9b4" stroke="#a0644c" stroke-width="1.5"/>`,
+  saumon: () => `<path d="M-14-5Q0-13 13-6L11 7Q-2 2-12 9Z" fill="#ff9a62" stroke="#ffd9bd" stroke-width="1.5" stroke-linejoin="round"/><path d="M-7-6-6 3M0-8 1 1M7-7 7 3" stroke="#ffe3cf" stroke-width="2" stroke-linecap="round"/>`,
+  oignons: () => `<path d="M-12 6A12 12 0 0 1 12 6M-7 7A7 7 0 0 1 7 7" fill="none" stroke="#dc8fc4" stroke-width="3.5" stroke-linecap="round"/>`,
+  poivrons: () => `<path d="M-13 6Q-10-10 1-9T13 5" fill="none" stroke="#2f7d32" stroke-width="7" stroke-linecap="round"/><path d="M-11 4Q-8-7 1-7" fill="none" stroke="#7cc05a" stroke-width="2" stroke-linecap="round"/>`,
+  chevre: () => `<circle r="13" fill="#fffdf8" stroke="#d9cdb4" stroke-width="3"/><path d="M-5-3l3 1M2 4l3-1M3-5l2 1" stroke="#e3dac6" stroke-width="2" stroke-linecap="round"/>`,
+  parmesan: () => `<path d="M-14 4-4-8 13-5 6 7Z" fill="#f4d67a" stroke="#d2a63c" stroke-width="1.5" stroke-linejoin="round"/><path d="M-7 2 5-3" stroke="#e2bb55" stroke-width="1.5"/>`,
+  gorgonzola: () => `<path d="M-12-6 8-11 13 6-7 11Z" fill="#f7f2df" stroke="#d5cba8" stroke-width="1.5" stroke-linejoin="round"/><path d="M-7-3l5 3-2 5M3-6l1 5 5 2M2 6l3-2" stroke="#4f7f92" stroke-width="2.5" stroke-linecap="round" fill="none"/>`,
+  huile: () => `<path d="M0-13C6-4 9 0 9 5A9 9 0 0 1-9 5C-9 0-6-4 0-13Z" fill="#e3b72f" stroke="#a98412" stroke-width="1.5"/><path d="M-4 5a4 4 0 0 0 3 4" stroke="#fbe9a0" stroke-width="2" stroke-linecap="round" fill="none"/>`,
+  viande: () => `<path d="M-13-1C-12-10-3-7 3-10S14-4 12 3 3 8-3 10-14 7-13-1Z" fill="#7a4630" stroke="#4f2a1b" stroke-width="1.5"/><path d="M-7 0q4-4 8-2M0 5q4 0 6-3" stroke="#b07a5c" stroke-width="2" stroke-linecap="round" fill="none"/>`,
+  tomate: () => `<circle r="12" fill="#e8543a" stroke="#ffb39c" stroke-width="2"/><path d="M0-7V7M-6-3 6 4M-6 4 6-3" stroke="#ffc9a8" stroke-width="2.5" stroke-linecap="round"/>`,
+  jambon: () => `<path d="M-12-7 9-10 13 5-8 10Z" fill="#f2a3a0" stroke="#d47f7e" stroke-width="1.5" stroke-linejoin="round"/>`,
+  autre: () => `<circle r="10" fill="#f0c56a" stroke="#c4923a" stroke-width="2"/>`,
 };
-// Devine quoi dessiner d'après la recette écrite par Raphaël.
-const LOOKS = [[/mozza|parmesan|ch[eè]vre/i, "mozzarella"], [/champi/i, "champignons"], [/olives/i, "olives"], [/poivron|l[eé]gume/i, "legumes"], [/roquette/i, "roquette"], [/aubergine/i, "aubergine"], [/basilic/i, "basilic"], [/origan/i, "origan"], [/œuf|oeuf/i, "oeuf"], [/thon/i, "thon"], [/oignon/i, "oignons"], [/gorgonzola|bleu|roquefort/i, "bleu"]];
-const drawMenu = (p) => drawPizza(Object.fromEntries(LOOKS.filter(([r]) => r.test(p.desc)).map(([, id]) => [id, id === "oeuf" ? .5 : 1])), "", !/tomate/i.test(p.desc), p.name);
+// Trouve le dessin d'après le nom, même pour un ingrédient ajouté par Raphaël.
+const LOOKS = [[/bouzelouf|viande|b(œ|oe)uf|agneau|merguez|kebab|poulet|saucisse|chorizo/i, "viande"], [/jambon|dinde|bacon|lardon/i, "jambon"], [/huile/i, "huile"], [/mozza/i, "mozzarella"], [/ch[eè]vre/i, "chevre"], [/parmesan|emmental|gruy|cheddar|fromage/i, "parmesan"], [/gorgonzola|bleu|roquefort/i, "gorgonzola"], [/champi/i, "champignons"], [/olive/i, "olives"], [/poivron|piment/i, "poivrons"], [/l[eé]gume/i, "legumes"], [/roquette|salade|[eé]pinard/i, "roquette"], [/aubergine|courgette/i, "aubergine"], [/basilic|menthe/i, "basilic"], [/origan|herbe|thym/i, "origan"], [/œuf|oeuf/i, "oeuf"], [/saumon|truite/i, "saumon"], [/thon|anchois/i, "thon"], [/oignon/i, "oignons"], [/tomate/i, "tomate"]];
+const look = (name) => LOOKS.find(([r]) => r.test(name))?.[1] || "autre";
+const icon = (name) => `<svg class="ico" viewBox="-22 -22 44 44" aria-hidden="true"><circle r="22" fill="#cf4a2c"/>${SHAPES[look(name)]()}</svg>`;
+const drawMenu = (p) => drawPizza(p.desc.split(",").filter((x) => x.trim() && !/sauce/i.test(x)).map((x, i) => ({ look: look(x), q: 1, i })), !/tomate/i.test(p.desc), p.name);
+const drawCustom = (fresh) => drawPizza(Object.entries(custom).map(([id, q]) => { const i = cat.ingredients.findIndex((x) => x.id === id); return { look: look(cat.ingredients[i]?.name || ""), q, i, fresh: id === fresh }; }));
 // "fresh" : le seul ingrédient à animer, pour que le reste ne clignote pas.
-function drawPizza(sel, fresh, white, label = "Ta pizza") {
-  const tops = Object.entries(sel).map(([id, q]) => {
-    const i = cat.ingredients.findIndex((x) => x.id === id), shape = SHAPES[id] || (() => `<circle r="8" fill="hsl(${i * 67} 60% 50%)"/>`);
-    const n = q * 6;
-    return `<g ${id === fresh ? 'class="pop"' : ""}>${Array.from({ length: n }, (_, k) => {
-      const r = 28 + 100 * Math.sqrt((k + .5) / n), a = k * 2.39996 + i * 1.7;
-      return `<g transform="translate(${(200 + r * Math.cos(a)).toFixed(1)} ${(200 + r * Math.sin(a)).toFixed(1)}) rotate(${(k * 77 + i * 31) % 360})">${shape()}</g>`;
+function drawPizza(list, white, label = "Ta pizza") {
+  const tops = list.map(({ look, q, i, fresh }) => {
+    const shape = SHAPES[look], n = q * (look === "oeuf" ? 3 : 6);
+    return `<g ${fresh ? 'class="pop"' : ""}>${Array.from({ length: n }, (_, k) => {
+      const r = 28 + 94 * Math.sqrt((k + .5) / n), a = k * 2.39996 + i * 1.7;
+      return `<g transform="translate(${(200 + r * Math.cos(a)).toFixed(1)} ${(200 + r * Math.sin(a)).toFixed(1)}) rotate(${(k * 77 + i * 31) % 360}) scale(1.35)">${shape()}</g>`;
     }).join("")}</g>`;
   }).join("");
   return `<svg viewBox="0 0 400 400" role="img" aria-label="${esc(label)}"><circle cx="200" cy="200" r="180" fill="#d99a52"/><circle cx="200" cy="200" r="172" fill="#ebb872"/><circle cx="200" cy="200" r="150" fill="${white ? "#f0dcae" : "#c23a22"}"/><circle cx="200" cy="200" r="138" fill="${white ? "#f8ebc8" : "#cf4a2c"}"/>${tops}</svg>`;
@@ -94,8 +105,8 @@ function creer() {
   app.innerHTML = head("Crée ta pizza", "Choisis tes ingrédients, commande, et suis ta pizza en direct.") + `<div class="wrap" style="padding-top:18px">${closed()}</div><div class="wrap sec split make" style="padding-top:0"><div class="stack stick studio" id="draw"></div><div class="stack"><h2>Les ingrédients</h2><div class="stack" id="ings" style="gap:8px"></div>${isIOS && !standalone ? `<div class="card stack" style="margin-top:14px"><h2>Garde l’icône sur ton iPhone</h2><p>Tu seras prévenu quand ta pizza est prête.</p><div><button class="btn" data-install>Voir comment faire</button></div></div>` : standalone && canPush && !load("push-news") ? `<div class="card stack" style="margin-top:14px"><h2>Les nouvelles</h2><p>Reçois un message quand Raphaël fait des pizzas.</p><div><button class="btn" data-news>Activer</button></div></div>` : ""}</div></div>`;
   const paint = (fresh) => {
     const n = Object.keys(custom).length;
-    $("#draw").innerHTML = `${drawPizza(custom, fresh)}<div class="row between"><b>${n ? `${n} garniture${n > 1 ? "s" : ""}` : "Pâte et sauce tomate"}</b><div class="row"><button class="btn alt sm" id="reset" ${n ? "" : "disabled"}>Recommencer</button><button class="btn sm" id="addc">Ajouter au panier</button></div></div>`;
-    $("#ings").innerHTML = cat.ingredients.filter((i) => i.available).map((i) => { const q = custom[i.id] || 0; return `<div class="ing ${q ? "on" : ""}"><b>${esc(i.name)}</b><div class="qty"><button data-q="${esc(i.id)}" data-d="-1" aria-label="Moins de ${esc(i.name)}" ${q ? "" : "disabled"}>−</button><output>${q}</output><button data-q="${esc(i.id)}" data-d="1" aria-label="Plus de ${esc(i.name)}" ${q > 2 ? "disabled" : ""}>+</button></div></div>`; }).join("");
+    $("#draw").innerHTML = `${drawCustom(fresh)}<div class="row between"><b>${n ? `${n} garniture${n > 1 ? "s" : ""}` : "Pâte et sauce tomate"}</b><div class="row"><button class="btn alt sm" id="reset" ${n ? "" : "disabled"}>Recommencer</button><button class="btn sm" id="addc">Ajouter au panier</button></div></div>`;
+    $("#ings").innerHTML = cat.ingredients.filter((i) => i.available).map((i) => { const q = custom[i.id] || 0; return `<div class="ing ${q ? "on" : ""}">${icon(i.name)}<b>${esc(i.name)}</b><div class="qty"><button data-q="${esc(i.id)}" data-d="-1" aria-label="Moins de ${esc(i.name)}" ${q ? "" : "disabled"}>−</button><output>${q}</output><button data-q="${esc(i.id)}" data-d="1" aria-label="Plus de ${esc(i.name)}" ${q > 2 ? "disabled" : ""}>+</button></div></div>`; }).join("");
   };
   for (const id in custom) if (!cat.ingredients.some((i) => i.id === id && i.available)) delete custom[id];
   paint();
@@ -231,14 +242,24 @@ let draft = null;
 const editing = () => draft && JSON.stringify(draft) !== JSON.stringify(cat);
 function adminMenu() {
   draft ||= structuredClone(cat); draft.pizzas ||= [];
-  const row = (l, g, i, open) => `<details class="card" ${open === g.id ? "open" : ""}><summary><span>${esc(g.name)}${g.available ? "" : " (pas dispo)"}</span><button class="btn alt sm" data-l="${l}" data-rm="${i}" aria-label="Supprimer ${esc(g.name)}">Supprimer</button></summary><div class="stack"><label class="small">Nom<input data-l="${l}" data-i="${i}" data-p="name" value="${esc(g.name)}" maxlength="60"></label>${l === "pizzas" ? `<label class="small">Ce qu’il y a dessus<textarea data-l="${l}" data-i="${i}" data-p="desc" maxlength="200" rows="2" placeholder="Sauce tomate, mozzarella…">${esc(g.desc)}</textarea></label>` : ""}<label class="check"><input type="checkbox" data-l="${l}" data-i="${i}" data-p="available" ${g.available ? "checked" : ""}>Disponible</label></div></details>`;
+  const parts = (g) => g.desc.split(",").map((x) => x.trim()).filter(Boolean), has = (g, n) => parts(g).some((x) => x.toLowerCase() === n.toLowerCase());
+  // Met à jour le dessin et les boutons sans tout refaire, sinon un appui en cours serait perdu.
+  const sync = (i) => { const g = draft.pizzas[i], box = $(`[data-mk="${i}"]`); box.querySelector(".mkd").innerHTML = drawMenu(g); box.querySelectorAll(".chip").forEach((c) => c.setAttribute("aria-pressed", has(g, c.dataset.chip))); };
+  const row = (l, g, i, open) => `<details class="card" ${open === g.id ? "open" : ""}><summary><span>${esc(g.name)}${g.available ? "" : " (pas dispo)"}</span><button class="btn alt sm" data-l="${l}" data-rm="${i}" aria-label="Supprimer ${esc(g.name)}">Supprimer</button></summary><div class="stack"><label class="small">Nom<input data-l="${l}" data-i="${i}" data-p="name" value="${esc(g.name)}" maxlength="60"></label>${l === "pizzas" ? `<div class="mkp" data-mk="${i}"><div class="mkd">${drawMenu(g)}</div><b class="small">Touche les ingrédients</b><div class="chips">${["Sauce tomate", ...draft.ingredients.map((x) => x.name)].map((n) => `<button type="button" class="chip" data-chip="${esc(n)}" aria-pressed="${has(g, n)}">${esc(n)}</button>`).join("")}</div></div><label class="small">Ce qu’il y a dessus<textarea data-l="${l}" data-i="${i}" data-p="desc" maxlength="200" rows="2" placeholder="Sauce tomate, mozzarella…">${esc(g.desc)}</textarea></label>` : ""}<label class="check"><input type="checkbox" data-l="${l}" data-i="${i}" data-p="available" ${g.available ? "checked" : ""}>Disponible</label></div></details>`;
   const paint = (open) => {
     $("#pane").innerHTML = `<h2>Les pizzas</h2>${draft.pizzas.map((g, i) => row("pizzas", g, i, open)).join("")}<button class="btn alt" data-new="pizzas">Ajouter une pizza</button><h2 style="margin-top:14px">Les ingrédients</h2>${draft.ingredients.map((g, i) => row("ingredients", g, i, open)).join("")}<button class="btn alt" data-new="ingredients">Ajouter un ingrédient</button><div class="savebar"><button class="btn full" id="savec">Enregistrer</button></div>`;
   };
   paint();
-  $("#pane").onchange = (e) => { const { l, i, p } = e.target.dataset; if (p) draft[l][i][p] = p === "available" ? e.target.checked : e.target.value.trim(); };
+  $("#pane").onchange = (e) => { const { l, i, p } = e.target.dataset; if (p) draft[l][i][p] = p === "available" ? e.target.checked : e.target.value.trim(); if (p === "desc") sync(i); if (p === "name") e.target.closest("details").querySelector("summary span").textContent = e.target.value.trim(); };
   $("#pane").onclick = (e) => {
     const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.chip) {
+      const n = b.dataset.chip, box = b.closest("[data-mk]"), i = box.dataset.mk, g = draft.pizzas[i];
+      const list = has(g, n) ? parts(g).filter((x) => x.toLowerCase() !== n.toLowerCase()) : [...parts(g), parts(g).length ? n.toLowerCase() : n];
+      const desc = list.map((x, k) => (k ? x : x[0].toUpperCase() + x.slice(1))).join(", ");
+      if (desc.length > 200) return toast("La recette est trop longue");
+      g.desc = desc; box.parentElement.querySelector("textarea").value = desc; return sync(i);
+    }
     if (b.dataset.rm) {
       // Supprime tout de suite, sans toucher aux autres changements pas encore enregistrés.
       const l = b.dataset.l, g = draft[l][b.dataset.rm]; if (!confirm(`Supprimer « ${g.name} » ?`)) return;
@@ -248,14 +269,15 @@ function adminMenu() {
         draft[l] = draft[l].filter((x) => x.id !== g.id); toast(l === "pizzas" ? "Pizza supprimée" : "Ingrédient supprimé"); paint();
       });
     }
-    if (b.dataset.new) { const l = b.dataset.new, id = `n${Date.now().toString(36)}`; draft[l].push(l === "pizzas" ? { id, name: "Nouvelle pizza", desc: "", available: true } : { id, name: "Nouvel ingrédient", available: true }); paint(id); $("details[open]").scrollIntoView({ block: "center" }); }
+    if (b.dataset.new) { const l = b.dataset.new, id = `n${Date.now().toString(36)}`; draft[l].push(l === "pizzas" ? { id, name: "Nouvelle pizza", desc: "Sauce tomate", available: true } : { id, name: "Nouvel ingrédient", available: true }); paint(id); $("details[open]").scrollIntoView({ block: "start" }); $("details[open] input").select(); }
     if (b.id === "savec") busy(b, async () => { setCatalog((await api("saveCatalog", { token, catalog: draft })).catalog); draft = structuredClone(cat); toast("Enregistré"); paint(); });
   };
 }
 /* ---------- Écran télé ---------- */
+const STEPS = [["Reçue", ["recue", "acceptee"]], ["En préparation", ["preparation"]], ["Au four", ["four"]], ["La pizza arrive !", ["prete"]]];
 function ecran() {
   if (!token) return askCode("Écran télé");
-  app.innerHTML = `<div class="tvhead"><b>Pizza Raphaël</b><span id="clock"></span><button class="btn alt sm" id="full">Plein écran</button></div><div class="tv"><section><h2>En préparation</h2><div class="cells" id="todo"></div></section><section class="go"><h2>La pizza arrive !</h2><div class="cells" id="ready"></div></section></div>`;
+  app.innerHTML = `<div class="tvhead"><b>Pizza Raphaël</b><span id="clock"></span><button class="btn alt sm" id="full">Plein écran</button></div><div class="tv">${STEPS.map(([t, st]) => `<section class="${st[0]}"><h2>${t}</h2><div class="cells"></div></section>`).join("")}</div>`;
   const MAX = 12, seen = new Set(); let first = true;
   const cells = (box, list) => {
     box.dataset.n = list.length > 6 ? "l" : list.length > 3 ? "m" : "s";
@@ -268,9 +290,9 @@ function ecran() {
     try {
       // Les commandes oubliées de la veille ne restent pas à l'écran.
       const all = (await api("orders", { token })).orders.filter((o) => Date.now() - new Date(o.created_at) < 12 * 3600e3).reverse();
-      const key = JSON.stringify(all.map((o) => [o.id, o.status])); if (key === last || !$("#todo")) return; last = key;
+      const key = JSON.stringify(all.map((o) => [o.id, o.status])); if (key === last || !$(".tv")) return; last = key;
       const ready = all.filter((o) => o.status === "prete");
-      cells($("#todo"), all.filter((o) => ["recue", "acceptee", "preparation", "four"].includes(o.status))); cells($("#ready"), ready);
+      app.querySelectorAll(".cells").forEach((box, i) => cells(box, all.filter((o) => STEPS[i][1].includes(o.status))));
       if (!first && ready.some((o) => !seen.has(o.id))) ding();
       ready.forEach((o) => seen.add(o.id)); first = false;
     } catch { /* coupure : on garde l'affichage et on réessaie */ }
